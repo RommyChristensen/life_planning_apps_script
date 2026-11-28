@@ -14,10 +14,16 @@
 4. Click **Deploy**, then **Authorize access**. Google will say the app isn't verified. That's normal for your own script: click **Advanced → Go to (project name) → Allow**.
 5. Copy the **Web app URL** (it ends in `/exec`).
 
-## 3. Put it on your phone
-Open the URL on your phone while signed in to the same Google account.
-- **iPhone (Safari):** Share → *Add to Home Screen*
-- **Android (Chrome):** ⋮ → *Add to Home screen*
+## 3. Put it on your phone, with its own icon
+Apps Script pages can't set a home-screen icon, so the `docs/` folder holds a small launcher page that has the icon and opens the app.
+
+1. In this repo on GitHub, open `docs/index.html`, click ✏️, replace `PASTE_YOUR_EXEC_URL_HERE` with your `/exec` URL, and commit.
+2. Go to **Settings → Pages**. Under *Build and deployment*, choose **Deploy from a branch**, then branch **main** and folder **/docs**, and click **Save**.
+3. After a minute, open `https://rommychristensen.github.io/life_planning_apps_script/` on your phone. The page shows the steps for adding it to your home screen:
+   - **iPhone (Safari):** Share → *Add to Home Screen*
+   - **Android (Chrome):** ⋮ → *Add to Home screen* / *Install app*
+
+Opened from that icon, the launcher goes straight to the app. Opened in a normal browser tab, it shows the setup steps and an **Open My Budget** button. The `/exec` URL in the launcher is public, but only your Google account can open the app (it's deployed as "Only myself").
 
 ## Updating the code later
 After you change the code: **Deploy → Manage deployments → ✏️ Edit → Version: New version → Deploy**. The URL stays the same.

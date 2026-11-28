@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>My Budget</title>
+<meta name="theme-color" content="#1f7a4d">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="My Budget">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png">
+<link rel="manifest" href="manifest.webmanifest">
+<script>
+  /* ====== Paste your Apps Script web app URL (ends in /exec) here ====== */
+  const APP_URL = 'PASTE_YOUR_EXEC_URL_HERE';
+  /* ===================================================================== */
+
+  const configured = /^https:\/\/script\.google\.com\/.+\/exec$/.test(APP_URL);
+  const fromHomeScreen =
+    window.navigator.standalone === true ||                         // iPhone home-screen icon
+    window.matchMedia('(display-mode: standalone)').matches ||       // Android installed icon
+    new URLSearchParams(location.search).has('launch');              // manifest start_url
+  if (configured && fromHomeScreen) location.replace(APP_URL);
+</script>
+<style>
+  :root{--bg:#f4f5f2;--card:#fff;--ink:#1b1f1d;--muted:#6b736f;--line:#e3e6e1;--accent:#1f7a4d;--warn-bg:#fbf1dc;--warn:#8a5a12;--on-accent:#fff}
+  @media (prefers-color-scheme: dark){:root{--bg:#0f1311;--card:#181d1a;--ink:#e8ece9;--muted:#97a19b;--line:#2a312d;--accent:#4cc38a;--warn-bg:#3a2f17;--warn:#e3b04b;--on-accent:#0f1311}}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
+    min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px 16px}
+  main{width:100%;max-width:420px;text-align:center}
+  img.logo{width:96px;height:96px;border-radius:22px;box-shadow:0 6px 20px rgba(0,0,0,.15)}
+  h1{font-size:24px;margin:16px 0 4px}
+  p.sub{color:var(--muted);margin:0 0 24px}
+  a.open{display:block;background:var(--accent);color:var(--on-accent);text-decoration:none;font-weight:650;padding:15px;border-radius:14px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px 18px;margin-top:16px;text-align:left}
+  .card h2{font-size:14px;margin:0 0 8px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted)}
+  .card ol{margin:0;padding-left:20px}
+  .card li{margin:4px 0}
+  .warn{background:var(--warn-bg);color:var(--warn);border-radius:12px;padding:12px 14px;text-align:left;font-size:14px}
+  code{font-size:13px;word-break:break-all}
+  .redirecting{color:var(--muted)}
+</style>
+</head>
+<body>
+<main>
+  <img class="logo" src="icon-192.png" alt="">
+  <h1>My Budget</h1>
+  <p class="sub" id="sub">Plan your month, log spending, stay on budget.</p>
+
+  <div id="notConfigured" class="warn" hidden>
+    This launcher isn't set up yet. Edit <code>docs/index.html</code> in the repo and replace
+    <code>PASTE_YOUR_EXEC_URL_HERE</code> with your Apps Script web app URL (it ends in <code>/exec</code>).
+  </div>
+
+  <div id="ready" hidden>
+    <a class="open" id="openBtn" href="#">Open My Budget</a>
+
+    <div class="card" id="ios" hidden>
+      <h2>Add to your iPhone</h2>
+      <ol>
+        <li>Tap the <b>Share</b> button in Safari.</li>
+        <li>Choose <b>Add to Home Screen</b>, then <b>Add</b>.</li>
+        <li>Open it from the new icon. The first time, you may need to sign in to Google once.</li>
+      </ol>
+    </div>
+    <div class="card" id="android" hidden>
+      <h2>Add to your Android phone</h2>
+      <ol>
+        <li>Tap <b>⋮</b> in Chrome.</li>
+        <li>Choose <b>Add to Home screen</b> (or <b>Install app</b>), then <b>Install</b>.</li>
+        <li>Open it from the new icon.</li>
+      </ol>
+    </div>
+    <div class="card" id="desktop" hidden>
+      <h2>On your phone</h2>
+      <ol>
+        <li>Open this page in Safari (iPhone) or Chrome (Android).</li>
+        <li>Use <b>Add to Home Screen</b> to get the My Budget icon.</li>
+      </ol>
+    </div>
+  </div>
+</main>
+<script>
+  const show = id => document.getElementById(id).hidden = false;
+  if (!configured) {
+    show('notConfigured');
+  } else if (fromHomeScreen) {
+    document.getElementById('sub').textContent = 'Opening…';
+    document.getElementById('sub').className = 'sub redirecting';
+  } else {
+    document.getElementById('openBtn').href = APP_URL;
+    show('ready');
+    const ua = navigator.userAgent;
+    show(/iPhone|iPad|iPod/.test(ua) ? 'ios' : /Android/.test(ua) ? 'android' : 'desktop');
+  }
+</script>
+</body>
+</html>
