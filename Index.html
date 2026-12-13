@@ -112,6 +112,10 @@ nav.tabs .add svg{width:28px;height:28px}
 .seg{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;background:var(--line);padding:3px;border-radius:12px;margin-bottom:14px}
 .seg button{border:0;background:none;padding:8px;border-radius:9px;font-weight:550;color:var(--muted)}
 .seg button.on{background:var(--card);color:var(--ink);box-shadow:var(--shadow)}
+.seg.two button{padding:6px 4px;line-height:1.2}
+.seg.two button small{display:block;font-size:11px;font-weight:500;color:var(--muted)}
+.limitinfo{color:var(--muted);font-size:12px;margin-top:10px;line-height:1.5}
+.limitinfo .over{font-weight:600}
 .amount-wrap{display:flex;align-items:baseline;gap:6px;border-bottom:2px solid var(--line);padding:6px 2px 8px;margin-bottom:6px}
 .amount-wrap:focus-within{border-color:var(--accent)}
 .amount-wrap span{color:var(--muted);font-size:22px;font-weight:600}
@@ -229,6 +233,10 @@ nav.tabs .add svg{width:28px;height:28px}
       <button data-acct="Card" id="fAcctCard">Card</button>
     </div>
   </div>
+  <div class="field" id="fLimitWrap" hidden>
+    <label>Counts toward spending limit of</label>
+    <div class="seg two" id="fLimit" style="margin-bottom:0"></div>
+  </div>
   <div class="field" id="fCatWrap">
     <label>Category</label>
     <input class="input" id="fSearch" placeholder="Search category…" autocomplete="off">
@@ -257,7 +265,7 @@ nav.tabs .add svg{width:28px;height:28px}
 <script>
 /* ================= State & API ================= */
 const S = { month:null, view:'home', data:null, showAll:false, planDraft:null, planDirty:false, histFilter:'', editCat:null };
-const F = { id:null, type:'Expense', category:null, account:'', armedOver:false };
+const F = { id:null, type:'Expense', category:null, account:'', armedOver:false, limitKind:'next', limitOrig:'' };
 let busy = 0;
 
 function api(fn, ...args){
@@ -292,6 +300,25 @@ function prettyDate(d){
   return dt.toLocaleDateString('en-GB', { weekday:'short', day:'numeric', month:'short' });
 }
 const iso = dt => dt.getFullYear() + '-' + String(dt.getMonth()+1).padStart(2,'0') + '-' + String(dt.getDate()).padStart(2,'0');
+
+function pref(k, v){
+  try { if (v === undefined) return localStorage.getItem('mb_' + k) || ''; localStorage.setItem('mb_' + k, v); } catch (_) {}
+  return '';
+}
+const shortMonth = m => MONTHS[+m.split('-')[1] - 1].slice(0, 3);
+/** Small label for an income row that doesn't count toward the month it was received in. */
+function limitTag(t){
+  if (t.limitMonth === 'none') return `<span class="tag">No limit</span>`;
+  if (t.limitMonth && t.limitMonth !== t.date.slice(0, 7)) return `<span class="tag Income">Limit: ${shortMonth(t.limitMonth)}</span>`;
+  return '';
+}
+/** What the plan is measured against, and the wording for how it compares. */
+function planStatus(inc, sav, exp, L){
+  const un = inc - sav - exp, fromLimit = L && L.amount > 0;
+  if (!fromLimit && !inc) return { cls:'warn', text:`No income counted toward ${monthName(S.month)} yet` };
+  return { cls: un > 0 ? 'warn' : un < 0 ? 'bad' : '',
+    text: un === 0 ? 'Every rupiah has a job ✓' : un > 0 ? `${rp(un)} not assigned yet` : (fromLimit ? `Over the limit by ${rp(-un)}` : `Over-planned by ${rp(-un)}`) };
+}
 
 /* ================= Derived numbers ================= */
 function catMap(){ const m = {}; S.data.categories.forEach(c => m[c.name] = c); return m; }
@@ -337,6 +364,7 @@ function renderHome(){
     <div class="big num ${left < 0 ? 'bad' : ''}">${rp(Math.abs(left))}</div>
     <div class="bar"><i class="${barClass(pct,'Expense')}" style="width:${Math.min(100, pct*100)}%"></i></div>
     <div class="sub num"><span>Spent ${rp(T.Expense.a)} of ${rp(T.Expense.p)}</span><span>${daily}</span></div>
+    ${limitLine(T)}
   </div>
   <div class="minis">
     ${mini('Income received', T.Income, '')}
@@ -447,6 +475,11 @@ function renderCard(){
   };
 }
 
+function limitLine(T){
+  const L = S.data.limit; if (!L || !L.amount) return '';
+  const planned = T.Saving.p + T.Expense.p, over = planned - L.amount;
+  return `<div class="sub num"><span>Limit ${rp(L.amount)}</span><span class="${over > 0 ? 'over' : ''}">${over > 0 ? 'Plan is over by ' + rp(over) : 'Planned ' + rp(planned)}</span></div>`;
+}
 function mini(label, t, cls){
   const pc = t.p ? t.a / t.p : 0;
   return `<div class="card mini"><div class="label">${label}</div><div class="v num">${rp(t.a)}</div>
@@ -477,6 +510,7 @@ function renderHistory(){
     const sign = type === 'Income' ? '+' : type === 'Saving' || type === 'Transfer' ? '→ ' : '−';
     const tag = type === 'Transfer' ? `<span class="tag Transfer">Card bill</span>`
       : t.account === 'Card' ? `<span class="tag Card">Card</span>`
+      : type === 'Income' ? (limitTag(t) || `<span class="tag Income">Income</span>`)
       : type !== 'Expense' ? `<span class="tag ${type}">${type}</span>` : '';
     h += `<button class="row tx" data-id="${esc(t.id)}"><div class="l1"><span class="name">${esc(t.category)}</span>
       <span class="amt num ${type==='Income'?'inc':type==='Saving'?'sav':''}">${sign}${rp(t.amount)}</span></div>
@@ -496,15 +530,20 @@ function renderPlan(){
   const d = S.planDraft, sp = spentBy();
   const cats = S.data.categories.filter(c => c.type !== 'Transfer' && (c.active || d[c.name]));
   const sum = t => cats.filter(c => c.type === t).reduce((s, c) => s + (d[c.name] || 0), 0);
-  const inc = sum('Income'), sav = sum('Saving'), exp = sum('Expense'), un = inc - sav - exp;
+  const L = S.data.limit, fromLimit = L && L.amount > 0;
+  const sav = sum('Saving'), exp = sum('Expense'), inc = fromLimit ? L.amount : sum('Income');
+  const st = planStatus(inc, sav, exp, L);
+  const limNote = !L ? '' : L.source === 'income'
+      ? 'From ' + L.items.map(i => `${esc(i.category)} ${dmy(i.date)} (${rp(i.amount)})`).join(', ') + '.'
+    : L.source === 'plan' ? `No income was tagged for ${esc(monthName(S.month))}, so this uses the planned income in the Budget tab.`
+    : `Add income and choose ${esc(monthName(S.month))} under "Counts toward spending limit".`;
   let h = `<div class="card"><div class="ptotals num">
-      <div><div class="k">Income</div><div class="v">${rp(inc)}</div></div>
+      <div><div class="k">${fromLimit ? 'Limit' : 'Planned income'}</div><div class="v">${rp(inc)}</div></div>
       <div><div class="k">Savings</div><div class="v">${rp(sav)}</div></div>
       <div><div class="k">Expenses</div><div class="v">${rp(exp)}</div></div>
       <div><div class="k">Savings rate</div><div class="v">${inc ? Math.round(sav / inc * 100) : 0}%</div></div>
-      <div class="unalloc ${un > 0 ? 'warn' : un < 0 ? 'bad' : ''}" id="unalloc">${
-        un === 0 ? 'Every rupiah has a job ✓' : un > 0 ? `${rp(un)} not assigned yet` : `Over-planned by ${rp(-un)}`}</div>
-    </div></div>
+      <div class="unalloc ${st.cls}" id="unalloc">${st.text}</div>
+    </div>${limNote ? `<div class="limitinfo">${limNote}</div>` : ''}</div>
     <div class="actions"><button class="secondary" id="copyPrev">Copy ${esc(monthName(addMonth(S.month,-1)).split(' ')[0])}</button>
       <button class="secondary" id="resetPlan" ${S.planDirty ? '' : 'disabled'}>Undo changes</button></div>`;
   groupCats(cats).forEach(([g, cs]) => {
@@ -543,11 +582,11 @@ function updatePlanTotals(){
   // cheap re-render of the totals card only, so the focused input keeps focus
   const d = S.planDraft, cats = S.data.categories.filter(c => c.type !== 'Transfer' && (c.active || d[c.name]));
   const sum = t => cats.filter(c => c.type === t).reduce((s, c) => s + (d[c.name] || 0), 0);
-  const inc = sum('Income'), sav = sum('Saving'), exp = sum('Expense'), un = inc - sav - exp;
+  const L = S.data.limit, sav = sum('Saving'), exp = sum('Expense'), inc = L && L.amount > 0 ? L.amount : sum('Income');
   const vs = $('v-plan').querySelectorAll('.ptotals .v');
   vs[0].textContent = rp(inc); vs[1].textContent = rp(sav); vs[2].textContent = rp(exp); vs[3].textContent = (inc ? Math.round(sav/inc*100) : 0) + '%';
-  const u = $('unalloc'); u.className = 'unalloc ' + (un > 0 ? 'warn' : un < 0 ? 'bad' : '');
-  u.textContent = un === 0 ? 'Every rupiah has a job ✓' : un > 0 ? `${rp(un)} not assigned yet` : `Over-planned by ${rp(-un)}`;
+  const st = planStatus(inc, sav, exp, L), u = $('unalloc'); u.className = 'unalloc ' + st.cls;
+  u.textContent = st.text;
   groupCats(cats).forEach(([g, cs]) => {
     const el = $('v-plan').querySelector(`[data-gsum="${CSS.escape(g)}"]`);
     if (el) el.textContent = rp(cs.reduce((s, c) => s + (d[c.name] || 0), 0));
@@ -613,6 +652,9 @@ function openSheet(t){
   F.category = t.category || null;
   F.type = F.category && cm[F.category] ? cm[F.category].type : (t.type || 'Expense');
   F.account = t.account === 'Card' ? 'Card' : (!F.id && S.lastAcct) || '';
+  const own = (t.date || '').slice(0, 7), lm = t.limitMonth || '';
+  F.limitOrig = lm && lm !== 'none' ? lm : '';
+  F.limitKind = !F.id ? (S.lastLimit || pref('lastLimit') || 'next') : lm === 'none' ? 'none' : !lm || lm === own ? 'this' : lm === addMonth(own, 1) ? 'next' : 'keep';
   F.armedOver = false;
   $('sheetTitle').textContent = F.id ? 'Edit transaction' : 'New transaction';
   $('fAmount').value = t.amount ? nf.format(t.amount) : '';
@@ -656,7 +698,23 @@ function renderCatPicker(){
 }
 
 /** Shows what's left in the chosen category, after this transaction. */
+function limitOptions(){
+  const m = ($('fDate').value || S.data.today).slice(0, 7), n = addMonth(m, 1);
+  const o = [{ k:'this', v:m, t:'This month', s:shortMonth(m) }, { k:'next', v:n, t:'Next month', s:shortMonth(n) },
+    { k:'none', v:'none', t:"Doesn't add", s:'to limit' }];
+  if (F.limitOrig && F.limitOrig !== m && F.limitOrig !== n) o.push({ k:'keep', v:F.limitOrig, t:'Keep', s:shortMonth(F.limitOrig) });
+  return o;
+}
+function renderLimitSeg(){
+  const show = F.type === 'Income';
+  $('fLimitWrap').hidden = !show; if (!show) return;
+  const o = limitOptions();
+  if (!o.some(x => x.k === F.limitKind)) F.limitKind = 'this';
+  $('fLimit').innerHTML = o.map(x => `<button data-k="${x.k}" class="${x.k === F.limitKind ? 'on' : ''}"><span>${x.t}</span><small>${x.s}</small></button>`).join('');
+  $('fLimit').querySelectorAll('button').forEach(b => b.onclick = () => { F.limitKind = b.dataset.k; renderLimitSeg(); });
+}
 function updateHint(){
+  renderLimitSeg();
   const el = $('fHint'), save = $('fSave');
   save.classList.remove('bad'); save.textContent = F.id ? 'Save changes' : 'Save';
   if (!F.category) { el.innerHTML = ''; return; }
@@ -711,8 +769,10 @@ async function saveTx(){
   }
   $('fSave').disabled = true;
   try {
-    const data = await api('saveTransaction', { id:F.id, amount, category:F.category, date, note:$('fNote').value.trim(), account:F.account });
+    const lim = F.type === 'Income' ? (limitOptions().find(x => x.k === F.limitKind) || {}).v || '' : '';
+    const data = await api('saveTransaction', { id:F.id, amount, category:F.category, date, note:$('fNote').value.trim(), account:F.account, limitMonth:lim });
     if (F.type === 'Expense' && !F.id) S.lastAcct = F.account;
+    if (F.type === 'Income' && !F.id && F.limitKind !== 'keep') { S.lastLimit = F.limitKind; pref('lastLimit', F.limitKind); }
     S.month = data.month; S.data = data; S.planDraft = null;
     closeSheet(); render();
     const left = (data.budget[F.category] || 0) - (spentBy()[F.category] || 0);

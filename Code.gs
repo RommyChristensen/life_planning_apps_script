@@ -4,8 +4,10 @@
  * Works with these tabs in the bound spreadsheet:
  *   Categories   : Group | Category | Type (Income/Saving/Expense) | Order | Active
  *   Budget       : Month (yyyy-MM, text) | Category | Planned
- *   Transactions : ID | Date | Month (yyyy-MM, text) | Category | Amount | Note | Created | Account
- *                  (Account is "Card" for credit card purchases, blank for the BCA account)
+ *   Transactions : ID | Date | Month (yyyy-MM, text) | Category | Amount | Note | Created | Account | Limit month
+ *                  (Account is "Card" for credit card purchases, blank for the BCA account.
+ *                   Limit month is only used on Income rows: the month whose spending limit the
+ *                   income adds to (yyyy-MM), or "none". Blank on an income row = its own month.)
  *   Credit Card  : settings in A:B (Card name, Limit, Statement day, Due day, Tracking starts,
  *                  Balance owed at start, Of which already billed); the summary and bill list
  *                  below them are rewritten by this script.
@@ -18,7 +20,8 @@ const TAB = { CAT: 'Categories', BUD: 'Budget', TX: 'Transactions', CARD: 'Credi
 const TYPES = ['Income', 'Saving', 'Expense', 'Transfer'];
 const CARD_PAY = 'Credit Card Payment';
 const CARD_ACCT = 'Card';
-const TX_COLS = 8;
+const TX_COLS = 9;
+const LIMIT_NONE = 'none';
 
 function doGet() {
   return HtmlService.createHtmlOutputFromFile('Index')
@@ -61,7 +64,7 @@ function getData(month) {
     if (i >= txRows.length - 150) useCount[cat] = (useCount[cat] || 0) + 1;
     if (m === month) {
       tx.push({ id: String(r[0]), date: date, category: cat, amount: num_(r[4]), note: String(r[5] || ''),
-        account: String(r[7] || '') === CARD_ACCT ? CARD_ACCT : '' });
+        account: String(r[7] || '') === CARD_ACCT ? CARD_ACCT : '', limitMonth: String(r[8] || '').trim() });
     }
   });
   tx.sort((a, b) => b.date.localeCompare(a.date) || 0);
@@ -70,6 +73,7 @@ function getData(month) {
   const set = cardSettings_();
   return {
     card: set ? cardForClient_(set, computeCard_(set, txRows, today)) : null,
+    limit: limitFor_(month, categories, txRows, budget),
     month: month,
     today: today,
     months: Array.from(months).sort(),
@@ -109,7 +113,8 @@ function saveTransaction(t) {
     }
     s.getRange(rowIdx, 1).setNumberFormat('@');
     s.getRange(rowIdx, 3).setNumberFormat('@');
-    s.getRange(rowIdx, 1, 1, TX_COLS).setValues([[c.id, parseDate_(c.date), month, c.category, c.amount, c.note, created, c.account]]);
+    s.getRange(rowIdx, 9).setNumberFormat('@');
+    s.getRange(rowIdx, 1, 1, TX_COLS).setValues([[c.id, parseDate_(c.date), month, c.category, c.amount, c.note, created, c.account, c.limitMonth]]);
     refreshCard_();
     return getData(month);
   });
@@ -419,8 +424,11 @@ function validateTx_(t) {
   // Only spending can go on the card; income, savings and bill payments always go through BCA.
   const account = t.account === CARD_ACCT && cat.type === 'Expense' ? CARD_ACCT : '';
   if (account && !cardSettings_()) throw new Error('Set up the Credit Card tab first.');
+  // Only income can add to a month's spending limit.
+  const lm = String(t.limitMonth || '').trim();
+  const limitMonth = cat.type === 'Income' && (lm === LIMIT_NONE || /^\d{4}-\d{2}$/.test(lm)) ? lm : '';
   return { id: t.id ? String(t.id) : '', amount: amount, date: date, category: category,
-    note: String(t.note || '').slice(0, 200), account: account };
+    note: String(t.note || '').slice(0, 200), account: account, limitMonth: limitMonth };
 }
 
 function findRowById_(s, id) {
@@ -442,10 +450,45 @@ function rows_(tab, cols) {
   return out;
 }
 
-/** Adds the Account column to Transactions if the tab doesn't have it yet. */
+/** Adds the Account and Limit month columns to Transactions if the tab doesn't have them yet. */
 function ensureTxCols_(s) {
   if (s.getMaxColumns() < TX_COLS) s.insertColumnsAfter(s.getMaxColumns(), TX_COLS - s.getMaxColumns());
-  if (!s.getRange(1, TX_COLS).getValue()) s.getRange(1, TX_COLS).setValue('Account');
+  [[8, 'Account'], [9, 'Limit month']].forEach(h => {
+    if (!s.getRange(1, h[0]).getValue()) s.getRange(1, h[0]).setValue(h[1]);
+  });
+}
+
+/**
+ * The spending limit for a month: the income that was entered as counting toward it.
+ *  - An income row counts toward its "Limit month"; blank means the month it was received in;
+ *    "none" means it adds to no month's limit (refunds, transfers from savings).
+ *  - A month with no income counted, from before the first month that has any, uses the planned
+ *    income in the Budget tab instead (source "plan"). Later months with none have no limit yet.
+ */
+function limitFor_(month, cats, txRows, budget) {
+  const type = {};
+  cats.forEach(c => (type[c.name] = c.type));
+  const counted = {}, items = [];
+  txRows.forEach(r => {
+    if (!r[0] || type[String(r[3])] !== 'Income') return;
+    const lm = String(r[8] || '').trim();
+    if (lm === LIMIT_NONE) return;
+    const date = dateKey_(r[1]);
+    const m = /^\d{4}-\d{2}$/.test(lm) ? lm : (monthKey_(r[2]) || date.slice(0, 7));
+    const amount = num_(r[4]);
+    counted[m] = (counted[m] || 0) + amount;
+    if (m === month) items.push({ id: String(r[0]), date: date, category: String(r[3]), amount: amount });
+  });
+  if (counted[month] !== undefined) {
+    items.sort((a, b) => a.date.localeCompare(b.date));
+    return { month: month, amount: counted[month], source: 'income', items: items };
+  }
+  const first = Object.keys(counted).sort()[0];
+  if (!first || month < first) {
+    const planned = cats.filter(c => c.type === 'Income').reduce((sum, c) => sum + (budget[c.name] || 0), 0);
+    if (planned > 0) return { month: month, amount: planned, source: 'plan', items: [] };
+  }
+  return { month: month, amount: 0, source: 'none', items: [] };
 }
 
 function sheet_(name) {
