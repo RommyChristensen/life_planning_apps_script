@@ -996,16 +996,23 @@ function checkMonth_(m) { if (!/^\d{4}-\d{2}$/.test(String(m))) throw new Error(
 /** Limit month cell as 'yyyy-MM' or 'none'. Sheets turns a hand-typed 2026-12 into a date, so accept that too. */
 function limitMonthKey_(v) {
   if (v instanceof Date) return Utilities.formatDate(v, tz_(), 'yyyy-MM');
-  if (typeof v === 'number' && v > 20000) return Utilities.formatDate(new Date(Math.round((v - 25569) * 864e5) + 12 * 36e5), 'UTC', 'yyyy-MM');
+  if (isSerial_(v)) return serialDate_(Number(v)).slice(0, 7);
   return String(v || '').trim();
 }
 
+/** A sheet date serial (days since 1899-12-30) as 'yyyy-MM-dd'. Imported rows can hold the plain number, e.g. 46296. */
+function serialDate_(n) { return new Date(Date.UTC(1899, 11, 30) + Math.floor(n) * 864e5).toISOString().slice(0, 10); }
+const isSerial_ = v => (typeof v === 'number' && v > 20000 && v < 80000) || (typeof v === 'string' && /^\d{5}(\.\d+)?$/.test(v.trim()));
+
 function monthKey_(v) {
   if (v instanceof Date) return Utilities.formatDate(v, tz_(), 'yyyy-MM');
+  if (isSerial_(v)) return serialDate_(Number(v)).slice(0, 7);
   return String(v || '').trim();
 }
+/** A date cell as 'yyyy-MM-dd': a real date, a serial number (46296), or text ('2026-10-01'). */
 function dateKey_(v) {
   if (v instanceof Date) return Utilities.formatDate(v, tz_(), 'yyyy-MM-dd');
+  if (isSerial_(v)) return serialDate_(Number(v));
   return String(v || '').trim();
 }
 /** Noon avoids the date shifting a day when the script and sheet time zones differ. */
