@@ -64,7 +64,7 @@ function getData(month) {
     if (i >= txRows.length - 150) useCount[cat] = (useCount[cat] || 0) + 1;
     if (m === month) {
       tx.push({ id: String(r[0]), date: date, category: cat, amount: num_(r[4]), note: String(r[5] || ''),
-        account: String(r[7] || '') === CARD_ACCT ? CARD_ACCT : '', limitMonth: String(r[8] || '').trim() });
+        account: String(r[7] || '') === CARD_ACCT ? CARD_ACCT : '', limitMonth: limitMonthKey_(r[8]) });
     }
   });
   tx.sort((a, b) => b.date.localeCompare(a.date) || 0);
@@ -471,7 +471,7 @@ function limitFor_(month, cats, txRows, budget) {
   const counted = {}, items = [];
   txRows.forEach(r => {
     if (!r[0] || type[String(r[3])] !== 'Income') return;
-    const lm = String(r[8] || '').trim();
+    const lm = limitMonthKey_(r[8]);
     if (lm === LIMIT_NONE) return;
     const date = dateKey_(r[1]);
     const m = /^\d{4}-\d{2}$/.test(lm) ? lm : (monthKey_(r[2]) || date.slice(0, 7));
@@ -506,6 +506,13 @@ function withLock_(fn) {
 function tz_() { return SpreadsheetApp.getActive().getSpreadsheetTimeZone(); }
 function currentMonth_() { return Utilities.formatDate(new Date(), tz_(), 'yyyy-MM'); }
 function checkMonth_(m) { if (!/^\d{4}-\d{2}$/.test(String(m))) throw new Error('Bad month: ' + m); }
+
+/** Limit month cell as 'yyyy-MM' or 'none'. Sheets turns a hand-typed 2026-12 into a date, so accept that too. */
+function limitMonthKey_(v) {
+  if (v instanceof Date) return Utilities.formatDate(v, tz_(), 'yyyy-MM');
+  if (typeof v === 'number' && v > 20000) return Utilities.formatDate(new Date(Math.round((v - 25569) * 864e5) + 12 * 36e5), 'UTC', 'yyyy-MM');
+  return String(v || '').trim();
+}
 
 function monthKey_(v) {
   if (v instanceof Date) return Utilities.formatDate(v, tz_(), 'yyyy-MM');
