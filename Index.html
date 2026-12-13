@@ -158,6 +158,25 @@ nav.tabs .add svg{width:28px;height:28px}
 .actions .primary{flex:1;padding:12px}
 .savebar{position:fixed;left:16px;right:16px;bottom:calc(76px + env(safe-area-inset-bottom));z-index:7;max-width:608px;margin:0 auto}
 
+/* Pockets */
+.pk{padding:12px 16px;border-top:1px solid var(--line)}
+.pk:first-child{border-top:0}
+.pk .l1{display:flex;justify-content:space-between;gap:10px;align-items:baseline}
+.pk .nm{font-weight:600;min-width:0}
+.pk .bal{font-weight:650}
+.pk .bal.neg{color:var(--bad)}
+.pk .meta{color:var(--muted);font-size:12px;margin-top:2px}
+.pk .warnline{color:var(--bad);font-size:13px;margin-top:4px}
+.pk .match{display:flex;gap:8px;margin-top:8px}
+.pk .match .input{flex:1;min-width:0;padding:9px 10px}
+.pk .match button{flex:none;padding:9px 12px}
+.pk .linkb{background:none;border:0;color:var(--accent);padding:6px 0 0;font-size:13px;font-weight:600}
+.pkw .top2{display:flex;justify-content:space-between}
+.pkw .two{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:6px}
+.pkw .k{color:var(--muted);font-size:12px}
+.pkw .v{font-weight:650;font-size:17px}
+.pkw .alert{color:var(--bad);font-size:13px;margin-top:8px}
+
 /* Categories */
 .crow{display:flex;align-items:center;gap:10px;border-top:1px solid var(--line);padding:10px 12px 10px 16px}
 .crow:first-child{border-top:0}
@@ -195,6 +214,7 @@ nav.tabs .add svg{width:28px;height:28px}
   <section id="v-plan" hidden></section>
   <section id="v-cats" hidden></section>
   <section id="v-card" hidden></section>
+  <section id="v-pockets" hidden></section>
 </main>
 
 <nav class="tabs">
@@ -216,7 +236,7 @@ nav.tabs .add svg{width:28px;height:28px}
     <button data-type="Expense" class="on">Expense</button>
     <button data-type="Income">Income</button>
     <button data-type="Saving">Saving</button>
-    <button data-type="Transfer" id="fTypeCard" hidden>Card bill</button>
+    <button data-type="Transfer" id="fTypeCard" hidden>Transfer</button>
   </div>
   <div class="amount-wrap"><span>Rp</span><input id="fAmount" inputmode="numeric" autocomplete="off" placeholder="0"></div>
   <div class="quick" id="quickAmt">
@@ -243,6 +263,10 @@ nav.tabs .add svg{width:28px;height:28px}
     <div class="catbox" id="fCats"></div>
     <div id="fHint"></div>
   </div>
+  <div class="field" id="fPocketWrap" hidden>
+    <label id="fPocketLabel">Pocket</label>
+    <select class="input" id="fPocket"></select>
+  </div>
   <div class="field">
     <label>Date</label>
     <div class="daterow">
@@ -264,8 +288,9 @@ nav.tabs .add svg{width:28px;height:28px}
 
 <script>
 /* ================= State & API ================= */
-const S = { month:null, view:'home', data:null, showAll:false, planDraft:null, planDirty:false, histFilter:'', editCat:null };
-const F = { id:null, type:'Expense', category:null, account:'', armedOver:false, limitKind:'next', limitOrig:'' };
+const S = { month:null, view:'home', data:null, showAll:false, wPocket:'', wMonth:'', matchOpen:null, planDraft:null, planDirty:false, histFilter:'', editCat:null };
+const F = { id:null, type:'Expense', category:null, account:'', armedOver:false, limitKind:'next', limitOrig:'', pocket:'', adj:false };
+const CC_PAY = 'Credit Card Payment', P_IN = 'Pocket Top-up', P_OUT = 'Pocket Withdrawal', P_ADJ = 'Pocket Adjustment';
 let busy = 0;
 
 function api(fn, ...args){
@@ -342,12 +367,13 @@ function barClass(pct, type){
 function render(){
   if (!S.data) return;
   $('monthLabel').textContent = monthName(S.month);
-  $('viewLabel').textContent = { home:'Overview', history:'Transactions', plan:'Plan budget', cats:'Categories', card:'Credit card' }[S.view];
-  ['home','history','plan','cats','card'].forEach(v => $('v-' + v).hidden = v !== S.view);
+  $('viewLabel').textContent = { home:'Overview', history:'Transactions', plan:'Plan budget', cats:'Categories', card:'Credit card', pockets:'BCA pockets' }[S.view];
+  if (S.view === 'pockets' && !S.data.pockets) S.view = 'home';
+  ['home','history','plan','cats','card','pockets'].forEach(v => $('v-' + v).hidden = v !== S.view);
   document.querySelectorAll('nav.tabs [data-view]').forEach(b => b.classList.toggle('on', b.dataset.view === S.view));
-  $('prevM').style.visibility = $('nextM').style.visibility = (S.view === 'cats' || S.view === 'card') ? 'hidden' : 'visible';
+  $('prevM').style.visibility = $('nextM').style.visibility = (S.view === 'cats' || S.view === 'card' || S.view === 'pockets') ? 'hidden' : 'visible';
   if (S.view === 'card' && !S.data.card) S.view = 'home';
-  ({ home:renderHome, history:renderHistory, plan:renderPlan, cats:renderCats, card:renderCard })[S.view]();
+  ({ home:renderHome, history:renderHistory, plan:renderPlan, cats:renderCats, card:renderCard, pockets:renderPockets })[S.view]();
 }
 
 function renderHome(){
@@ -369,7 +395,7 @@ function renderHome(){
   <div class="minis">
     ${mini('Income received', T.Income, '')}
     ${mini('Saved', T.Saving, 'save')}
-  </div>${cardWidget()}`;
+  </div>${cardWidget()}${pocketWidget()}`;
 
   // Expenses first (what you check most), then savings, then income.
   const rank = { Expense:0, Saving:1, Income:2 };
@@ -404,7 +430,71 @@ function renderHome(){
   $('toggleAll').onclick = () => { S.showAll = !S.showAll; render(); };
   $('v-home').querySelectorAll('.row[data-cat]').forEach(el => el.onclick = () => openSheet({ category: el.dataset.cat }));
   if ($('ccOpen')) $('ccOpen').onclick = () => go('card');
+  if ($('pkOpen')) $('pkOpen').onclick = () => go('pockets');
 }
+/* ================= BCA pockets ================= */
+const pocketFor = cat => { const P = S.data.pockets; return P ? P.list.find(p => p.categories.indexOf(cat) >= 0) : null; };
+function pocketWidget(){
+  const P = S.data.pockets; if (!P) return '';
+  const neg = P.list.filter(p => p.active && p.negative);
+  return `<button class="card cc pkw" id="pkOpen">
+    <div class="top2"><span class="label">BCA pockets</span><span class="label">›</span></div>
+    <div class="two num"><div><div class="k">In savings pockets</div><div class="v">${rp(P.total.saving)}</div></div>
+      <div><div class="k">Unspent in spending pockets</div><div class="v">${rp(P.total.spending)}</div></div></div>
+    ${neg.length ? `<div class="alert">Below zero: ${neg.map(p => esc(p.name)).join(', ')}</div>` : ''}</button>`;
+}
+function pocketRow(p){
+  const open = S.matchOpen === p.name;
+  return `<div class="pk"><div class="l1"><span class="nm">${esc(p.name)}</span><span class="bal num ${p.negative ? 'neg' : ''}">${rp(p.balance)}</span></div>
+    <div class="meta">${p.account ? 'Account ' + esc(p.account) + ' · ' : ''}${p.categories.length ? esc(p.categories.join(' + ')) : 'No category linked'}</div>
+    ${p.negative ? `<div class="warnline">Below zero. This should match BCA, so a payment or move may be missing.</div>` : ''}
+    ${open ? `<div class="match"><input class="input num" inputmode="numeric" id="mAmt" placeholder="Balance in BCA now" autocomplete="off"><button class="primary" id="mSave" style="width:auto">Match</button></div>
+      <div class="meta" id="mHint"></div>`
+      : `<button class="linkb" data-match="${esc(p.name)}">Match BCA balance</button>`}</div>`;
+}
+function renderPockets(){
+  const P = S.data.pockets;
+  let h = `<button class="backb" onclick="go('home')">‹ Back</button>`;
+  [['Saving', 'Savings pockets'], ['Spending', 'Spending pockets']].forEach(([k, label]) => {
+    const l = P.list.filter(p => p.kind === k && p.active);
+    if (!l.length) return;
+    h += `<div class="ghead"><span>${label}</span><span class="num">${rp(l.reduce((s, p) => s + p.balance, 0))}</span></div><div class="list">${l.map(pocketRow).join('')}</div>`;
+  });
+  const startsOn = P.list.map(p => p.startsOn).filter(Boolean).sort()[0];
+  // Withdrawals: money moved from a pocket to the main account, from the pocket's start date.
+  const months = [...new Set(P.withdrawals.map(w => w.date.slice(0, 7)))];
+  const ws = P.withdrawals.filter(w => (!S.wPocket || w.pocket === S.wPocket) && (!S.wMonth || w.date.slice(0, 7) === S.wMonth));
+  h += `<div class="ghead"><span>Withdrawals to main account</span><span class="num">${rp(ws.reduce((s, w) => s + w.amount, 0))}</span></div>
+    <div class="daterow" style="margin-bottom:10px"><select class="input" id="wPocket"><option value="">All pockets</option>${P.list.map(p => `<option ${p.name === S.wPocket ? 'selected' : ''} value="${esc(p.name)}">${esc(p.name)}</option>`).join('')}</select>
+    <select class="input" id="wMonth"><option value="">All months</option>${months.map(m => `<option ${m === S.wMonth ? 'selected' : ''} value="${m}">${esc(monthName(m))}</option>`).join('')}</select></div>`;
+  if (!ws.length) h += `<div class="card empty">${P.withdrawals.length ? 'Nothing matches this filter.' : 'No withdrawals yet' + (startsOn ? ' since ' + dmy(startsOn) : '') + '.'}</div>`;
+  else h += `<div class="list">` + ws.map(w => `<button class="row tx" data-w="${esc(w.id)}" data-d="${w.date}"><div class="l1"><span class="name">${esc(w.pocket)}</span><span class="amt num">→ ${rp(w.amount)}</span></div>
+    <div class="l2"><span>${dmy(w.date)}${w.note ? ' · ' + esc(w.note) : ''}</span></div></button>`).join('') + `</div>`;
+  h += `<p style="color:var(--muted);font-size:12px;text-align:center;margin:16px">Counted from each pocket's start date. Moving money out of a pocket isn't income and isn't spending: the spending is counted when you pay from the main account.</p>`;
+  $('v-pockets').innerHTML = h;
+  $('wPocket').onchange = e => { S.wPocket = e.target.value; render(); };
+  $('wMonth').onchange = e => { S.wMonth = e.target.value; render(); };
+  $('v-pockets').querySelectorAll('[data-match]').forEach(b => b.onclick = () => { S.matchOpen = b.dataset.match; render(); setTimeout(() => $('mAmt') && $('mAmt').focus(), 30); });
+  $('v-pockets').querySelectorAll('[data-w]').forEach(el => el.onclick = async () => {
+    let t = S.data.tx.find(x => x.id === el.dataset.w);
+    if (!t) { await loadMonth(el.dataset.d.slice(0, 7)); S.view = 'pockets'; t = S.data.tx.find(x => x.id === el.dataset.w); }
+    if (t) openSheet(t);
+  });
+  if (S.matchOpen) {
+    const p = P.list.find(x => x.name === S.matchOpen);
+    $('mAmt').oninput = () => {
+      const v = digits($('mAmt').value); $('mAmt').value = v ? nf.format(v) : '';
+      const d = v - p.balance;
+      $('mHint').textContent = !v ? '' : d === 0 ? 'Already matches.' : `App says ${rp(p.balance)}. This adds ${d > 0 ? '+' : '−'}${rp(Math.abs(d))} as an adjustment (not spending).`;
+    };
+    $('mSave').onclick = async () => {
+      if ($('mAmt').value === '') return toast('Type the balance from BCA', true);
+      S.data = await api('matchPocketBalance', p.name, digits($('mAmt').value), S.month);
+      S.matchOpen = null; render(); toast('Balance matched');
+    };
+  }
+}
+
 /* ================= Credit card ================= */
 const STATUS = { Paid:'Paid', Running:'This cycle', Unpaid:'Unpaid', 'Partly paid':'Partly paid', Overdue:'Overdue' };
 const dmy = d => new Date(d + 'T12:00').toLocaleDateString('en-GB', { day:'numeric', month:'short' });
@@ -470,7 +560,7 @@ function renderCard(){
     openSheet(Object.assign({ account:'Card' }, it));
   });
   $('payCard').onclick = () => {
-    const pay = S.data.categories.find(x => x.type === 'Transfer');
+    const pay = S.data.categories.find(x => x.name === CC_PAY) || S.data.categories.find(x => x.type === 'Transfer');
     openSheet({ category: pay ? pay.name : null, type:'Transfer', amount: nb ? nb.left : 0 });
   };
 }
@@ -507,8 +597,9 @@ function renderHistory(){
       last = t.date;
     }
     const type = (cm[t.category] || {}).type || 'Expense';
-    const sign = type === 'Income' ? '+' : type === 'Saving' || type === 'Transfer' ? '→ ' : '−';
-    const tag = type === 'Transfer' ? `<span class="tag Transfer">Card bill</span>`
+    const sign = type === 'Income' ? '+' : t.category === P_ADJ ? '' : type === 'Saving' || type === 'Transfer' ? '→ ' : '−';
+    const tag = type === 'Transfer' ? `<span class="tag Transfer">${t.category === CC_PAY ? 'Card bill' : esc(t.pocket ? 'Pocket: ' + t.pocket : 'Pocket')}</span>`
+      : type === 'Saving' && t.pocket ? `<span class="tag Saving">Saving · ${esc(t.pocket)}</span>`
       : t.account === 'Card' ? `<span class="tag Card">Card</span>`
       : type === 'Income' ? (limitTag(t) || `<span class="tag Income">Income</span>`)
       : type !== 'Expense' ? `<span class="tag ${type}">${type}</span>` : '';
@@ -549,7 +640,7 @@ function renderPlan(){
   groupCats(cats).forEach(([g, cs]) => {
     h += `<div class="ghead"><span>${esc(g)}</span><span class="num" data-gsum="${esc(g)}">${rp(cs.reduce((s, c) => s + (d[c.name] || 0), 0))}</span></div><div class="list">`;
     cs.forEach(c => {
-      h += `<div class="plan-row"><div class="n"><div>${esc(c.name)}</div><small class="num">${sp[c.name] ? (c.type==='Income'?'received ':c.type==='Saving'?'saved ':'spent ') + rp(sp[c.name]) : '&nbsp;'}</small></div>
+      h += `<div class="plan-row"><div class="n"><div>${esc(c.name)}</div><small class="num">${sp[c.name] ? (c.type==='Income'?'received ':c.type==='Saving'?'saved ':'spent ') + rp(sp[c.name]) : '&nbsp;'}${pocketFor(c.name) ? ' · pocket ' + rp(pocketFor(c.name).balance) : ''}</small></div>
         <input inputmode="numeric" class="num" data-cat="${esc(c.name)}" value="${d[c.name] ? nf.format(d[c.name]) : ''}" placeholder="0"></div>`;
     });
     h += `</div>`;
@@ -656,6 +747,8 @@ function openSheet(t){
   F.limitOrig = lm && lm !== 'none' ? lm : '';
   F.limitKind = !F.id ? (S.lastLimit || pref('lastLimit') || 'next') : lm === 'none' ? 'none' : !lm || lm === own ? 'this' : lm === addMonth(own, 1) ? 'next' : 'keep';
   F.armedOver = false;
+  F.adj = F.category === P_ADJ;
+  F.pocket = t.pocket || '';
   $('sheetTitle').textContent = F.id ? 'Edit transaction' : 'New transaction';
   $('fAmount').value = t.amount ? nf.format(t.amount) : '';
   $('fNote').value = t.note || '';
@@ -664,6 +757,10 @@ function openSheet(t){
   $('fSearch').value = '';
   $('fDelete').hidden = !F.id;
   $('fDelete').dataset.armed = ''; $('fDelete').textContent = 'Delete transaction';
+  // An adjustment made by "Match BCA balance" can only be deleted (its amount can be negative).
+  $('fAmount').readOnly = F.adj; $('fSave').hidden = F.adj;
+  if (F.adj) { $('fAmount').value = nf.format(t.amount); $('sheetTitle').textContent = 'Balance adjustment'; }
+  if (!F.id && !F.pocket) F.pocket = defaultPocket();
   $('sheet').hidden = false;
   document.body.style.overflow = 'hidden';
   renderTypeSeg(); renderCatPicker(); updateHint();
@@ -672,20 +769,41 @@ function openSheet(t){
 function closeSheet(){ $('sheet').hidden = true; document.body.style.overflow = ''; }
 function renderTypeSeg(){
   const card = !!S.data.card;
-  $('fTypeCard').hidden = !card && F.type !== 'Transfer';
+  $('fTypeCard').hidden = !card && !S.data.pockets && F.type !== 'Transfer';
   $('fType').querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.type === F.type));
   $('fAcctWrap').hidden = !card || F.type !== 'Expense';
   if (F.type !== 'Expense') F.account = '';
   $('fAcct').querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.acct === F.account));
   // A card bill payment has exactly one category, so pick it and hide the picker.
-  const tr = S.data.categories.filter(c => c.type === 'Transfer' && (c.active || c.name === F.category));
+  const tr = transferPool();
   if (F.type === 'Transfer' && tr.length === 1) F.category = tr[0].name;
   $('fCatWrap').querySelector('label').hidden = $('fSearch').hidden = F.type === 'Transfer' && tr.length === 1;
+  renderPocketField();
+}
+/** Transfer categories to pick from. The adjustment one is only made by "Match BCA balance". */
+function transferPool(){
+  return S.data.categories.filter(c => c.type === 'Transfer' && c.name !== P_ADJ && (c.active || c.name === F.category) && (c.name !== CC_PAY || S.data.card || c.name === F.category));
+}
+const needsPocket = () => F.category === P_IN || F.category === P_OUT;
+function defaultPocket(){
+  const P = S.data.pockets; if (!P || !F.category) return '';
+  const p = pocketFor(F.category);
+  return p && p.active ? p.name : '';
+}
+function renderPocketField(){
+  const P = S.data.pockets;
+  const show = !!P && !F.adj && (needsPocket() || F.type === 'Saving');
+  $('fPocketWrap').hidden = !show; if (!show) return;
+  const list = P.list.filter(p => p.active || p.name === F.pocket);
+  if (F.pocket && !list.some(p => p.name === F.pocket)) F.pocket = '';
+  $('fPocketLabel').textContent = F.category === P_OUT ? 'Take money out of pocket' : F.category === P_IN ? 'Move money into pocket' : 'Into pocket (optional)';
+  $('fPocket').innerHTML = (needsPocket() ? `<option value="">Pick a pocket…</option>` : `<option value="">Not in a pocket</option>`) +
+    list.map(p => `<option ${p.name === F.pocket ? 'selected' : ''} value="${esc(p.name)}">${esc(p.name)} · ${rp(p.balance)}</option>`).join('');
 }
 
 function renderCatPicker(){
   const q = $('fSearch').value.trim().toLowerCase();
-  const pool = S.data.categories.filter(c => c.type === F.type && (c.active || c.name === F.category));
+  const pool = F.type === 'Transfer' ? transferPool() : S.data.categories.filter(c => c.type === F.type && (c.active || c.name === F.category));
   const match = c => !q || c.name.toLowerCase().includes(q) || c.group.toLowerCase().includes(q);
   const chip = c => `<button class="chip ${c.name === F.category ? 'on' : ''}" data-c="${esc(c.name)}">${esc(c.name)}</button>`;
   let h = '';
@@ -694,7 +812,7 @@ function renderCatPicker(){
   groupCats(pool.filter(match)).forEach(([g, cs]) => { h += `<div class="cgroup">${esc(g)}</div><div class="chips">${cs.map(chip).join('')}</div>`; });
   if (!h) h = `<div class="cgroup">No match. Add it in Categories.</div>`;
   $('fCats').innerHTML = h;
-  $('fCats').querySelectorAll('[data-c]').forEach(b => b.onclick = () => { F.category = b.dataset.c; F.armedOver = false; renderCatPicker(); updateHint(); });
+  $('fCats').querySelectorAll('[data-c]').forEach(b => b.onclick = () => { F.category = b.dataset.c; F.armedOver = false; F.pocket = defaultPocket(); renderPocketField(); renderCatPicker(); updateHint(); });
 }
 
 /** Shows what's left in the chosen category, after this transaction. */
@@ -720,6 +838,15 @@ function updateHint(){
   if (!F.category) { el.innerHTML = ''; return; }
   const amt = digits($('fAmount').value);
   const c = S.data.card, date = $('fDate').value || '';
+  if (F.type === 'Transfer' && (needsPocket() || F.adj)) {
+    const p = S.data.pockets && S.data.pockets.list.find(x => x.name === F.pocket);
+    if (F.adj) { el.innerHTML = `<div class="hint">Made by Match BCA balance. Not counted as spending.</div>`; return; }
+    if (!p) { el.innerHTML = `<div class="hint">Moves between pockets and the main account. Not income, not spending.</div>`; return; }
+    const prev = F.id ? (S.data.tx.find(t => t.id === F.id) || {}) : {};
+    const back = prev.pocket === p.name ? (prev.category === P_OUT ? prev.amount : -prev.amount) : 0;
+    const after = p.balance + back + (F.category === P_OUT ? -amt : amt);
+    el.innerHTML = `<div class="hint ${after < 0 ? 'bad' : ''}">${esc(p.name)} after this: ${rp(after)}${after < 0 ? '. Below zero, check BCA.' : '.'}</div>`; return;
+  }
   if (F.type === 'Transfer') {
     if (!c) { el.innerHTML = `<div class="hint">Not counted as spending.</div>`; return; }
     const nb = nextBill(c);
@@ -758,6 +885,7 @@ async function saveTx(){
   const amount = digits($('fAmount').value);
   if (!amount) { toast('Enter an amount', true); $('fAmount').focus(); return; }
   if (!F.category) { toast('Pick a category', true); return; }
+  if (needsPocket() && !F.pocket) { toast('Pick a pocket', true); return; }
   const date = $('fDate').value;
   if (!date) { toast('Pick a date', true); return; }
   // Over-budget guard: first tap warns, second tap saves.
@@ -770,14 +898,16 @@ async function saveTx(){
   $('fSave').disabled = true;
   try {
     const lim = F.type === 'Income' ? (limitOptions().find(x => x.k === F.limitKind) || {}).v || '' : '';
-    const data = await api('saveTransaction', { id:F.id, amount, category:F.category, date, note:$('fNote').value.trim(), account:F.account, limitMonth:lim });
+    const data = await api('saveTransaction', { id:F.id, amount, category:F.category, date, note:$('fNote').value.trim(), account:F.account, limitMonth:lim, pocket:F.pocket });
     if (F.type === 'Expense' && !F.id) S.lastAcct = F.account;
     if (F.type === 'Income' && !F.id && F.limitKind !== 'keep') { S.lastLimit = F.limitKind; pref('lastLimit', F.limitKind); }
     S.month = data.month; S.data = data; S.planDraft = null;
     closeSheet(); render();
     const left = (data.budget[F.category] || 0) - (spentBy()[F.category] || 0);
     toast(F.type === 'Expense' ? `Saved · ${left >= 0 ? rp(left) + ' left in ' : 'over by ' + rp(-left) + ' in '}${F.category}`
-      : F.type === 'Transfer' && data.card ? `Payment saved · card available ${rp(data.card.available)}` : 'Saved');
+      : F.type === 'Transfer' && F.category === CC_PAY && data.card ? `Payment saved · card available ${rp(data.card.available)}` : 'Saved');
+    const below = data.pockets && data.pockets.list.filter(p => p.active && p.negative);
+    if (below && below.length) setTimeout(() => toast('Below zero: ' + below.map(p => p.name).join(', ') + '. Check BCA.', true), 700);
   } finally { $('fSave').disabled = false; }
 }
 
@@ -803,7 +933,8 @@ $('addBtn').onclick = () => openSheet();
 $('prevM').onclick = () => loadMonth(addMonth(S.month, -1));
 $('nextM').onclick = () => loadMonth(addMonth(S.month, 1));
 $('closeSheet').onclick = closeSheet;
-$('fType').querySelectorAll('button').forEach(b => b.onclick = () => { F.type = b.dataset.type; F.category = null; F.armedOver = false; renderTypeSeg(); renderCatPicker(); updateHint(); });
+$('fPocket').onchange = () => { F.pocket = $('fPocket').value; updateHint(); };
+$('fType').querySelectorAll('button').forEach(b => b.onclick = () => { F.type = b.dataset.type; F.category = null; F.pocket = ''; F.armedOver = false; renderTypeSeg(); renderCatPicker(); updateHint(); });
 $('fAcct').querySelectorAll('button').forEach(b => b.onclick = () => { F.account = b.dataset.acct; renderTypeSeg(); updateHint(); });
 $('fAmount').oninput = () => { const v = digits($('fAmount').value); $('fAmount').value = v ? nf.format(v) : ''; F.armedOver = false; updateHint(); };
 $('quickAmt').querySelectorAll('button').forEach(b => b.onclick = () => {

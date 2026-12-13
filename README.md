@@ -32,16 +32,17 @@ After you change the code: **Deploy → Manage deployments → ✏️ Edit → V
 | Tab | What it holds |
 |---|---|
 | Monthly View | Pick a month in B1 to see Planned vs Actual for every category. Rows over budget turn red. |
-| Transactions | One row for each expense, income, saving or card payment you log in the app. **Account** is `Card` for credit card purchases, blank for BCA. **Limit month** (income rows only) is the month the income adds to, e.g. `2027-01`, or `none`. |
+| Transactions | One row for each expense, income, saving or card payment you log in the app. **Account** is `Card` for credit card purchases, blank for BCA. **Limit month** (income rows only) is the month the income adds to, e.g. `2027-01`, or `none`. **Pocket** and **Ref** (columns J and K) are filled for pocket moves; Ref is the BCA reference number. |
 | Budget | One row for each month and category: `2026-11`, `Groceries`, `1.800.000` |
 | Categories | Group, name, type (Income / Saving / Expense / Transfer), sort order, and on/off. Transfer is never counted as income, saving or spending. |
+| Pockets | One row per BCA pocket (see below). The script writes each pocket's balance into **Balance now**. |
 | Credit Card | Card settings in A1:B8 (you fill these in). Below them, the script writes what you owe, the available limit, and every bill with its status. Use **My Budget → Refresh credit card** after editing the tab by hand. |
 
 You can also edit these tabs directly. Keep the Month cells as text in `yyyy-MM` format, and keep each category name exactly as it appears in **Categories**.
 
 ## Credit card
 - **A card purchase** is logged like any expense, with **Paid with: Card**. It counts as spending on the day you buy, in its own category, and uses up the available limit.
-- **Paying the bill** from BCA goes under **Card bill** (category *Credit Card Payment*, type Transfer). It isn't spending, so nothing is counted twice. It frees up the limit and pays the oldest unpaid statement first, so a bill paid in several parts works.
+- **Paying the bill** from BCA goes under **Transfer**, category *Credit Card Payment* (type Transfer). It isn't spending, so nothing is counted twice. It frees up the limit and pays the oldest unpaid statement first, so a bill paid in several parts works.
 - **Which statement a purchase lands on:** purchases up to and including the statement day go on that statement. Later purchases go on the next one. Each statement is due on the due day.
 - **Only purchases and payments from *Tracking starts* on count.** Whatever you owed that day goes in *Balance owed at start*. If you know how much of it is on a statement already, put that in *Of which already billed*; the rest lands on the next statement.
 - The old *Credit Card Debt* category is kept, still counted as spending, for history from before tracking started. It's switched off, so it can't be picked for new entries.
@@ -51,3 +52,16 @@ You can also edit these tabs directly. Keep the Month cells as text in `yyyy-MM`
 - The Plan screen compares planned savings plus expenses with the limit. Going over shows a warning but never blocks saving. Home shows the limit and the planned total.
 - Income is still listed, and counted in Monthly View, on the day it was received. Only the limit follows the choice.
 - Income rows with no Limit month count toward the month they were received in. A month with no income counted, from before the first month that has any, uses the planned income in the Budget tab.
+
+## BCA pockets
+Pockets are kept in the **Pockets** tab, one row each: *Pocket* (name as in BCA), *Account* (A or B, just a label), *Kind* (`Saving` or `Spending`), *Categories* (comma separated, e.g. `Electricity, Internet`), *Opening balance*, *Starts on* (e.g. 2027-01-01), *Active*. If the tab is missing, the pocket screens stay hidden.
+
+- **Balance** = opening balance + money in − money out, counting only rows dated on or after *Starts on*. Whole rupiah.
+- **Saving into a pocket:** log a Saving (for example *Marriage Saving*) and pick the pocket. It counts as savings toward the month. The pocket is optional, so old savings entries still work.
+- **Moving money into a spending pocket** is a Transfer called *Pocket Top-up*. It isn't spending and doesn't touch the limit.
+- **Taking money out of a pocket to the main account** is a Transfer called *Pocket Withdrawal*. It isn't income. The spending is counted when you pay from the main account. The Pockets screen lists every withdrawal, with filters for pocket and month.
+- **Match BCA balance** (per pocket on the Pockets screen) adds a *Pocket Adjustment* for the difference between the app and BCA (interest, rounding). It isn't spending; you can delete it from History.
+- A pocket below zero shows a warning, but saving is never blocked.
+- Categories needed: *Pocket Top-up*, *Pocket Withdrawal*, *Pocket Adjustment* (all type Transfer), plus one Saving category per savings pocket.
+
+**Importing BCA emails.** The app doesn't read your email. Ask Claude to import the "Tambah Dana Poket" (into a pocket) and "Pindahkan Poket" (pocket to main account) mails. Each row keeps its BCA reference number in **Ref**, so running it again never adds the same mail twice, and mails dated before a pocket's start are skipped.
