@@ -34,7 +34,8 @@ After you change the code: **Deploy → Manage deployments → ✏️ Edit → V
 | Monthly View | Pick a month in B1 to see Planned vs Actual for every category. Rows over budget turn red. |
 | Transactions | One row for each expense, income, saving or card payment you log in the app. **Account** is `Card` for credit card purchases, blank for BCA. **Limit month** (income rows only) is the month the income adds to, e.g. `2027-01`, or `none`. **Pocket** and **Ref** (columns J and K) are filled for pocket moves; Ref is the BCA reference number. |
 | Budget | One row for each month and category: `2026-11`, `Groceries`, `1.800.000` |
-| Categories | Group, name, type (Income / Saving / Expense / Transfer), sort order, and on/off. Transfer is never counted as income, saving or spending. |
+| Categories | Group, name, type (Income / Saving / Expense / Transfer), sort order, on/off, and optional **Behavior** (Fixed / Variable / One-off, column F). Transfer is never counted as income, saving or spending. |
+| Forecast | Settings in A1:B4 for the Report screen: *Main account balance*, *Balance as of*, *Salary day*. The app writes the balance and time when you press Save; you can set the salary day (default 28) there or in the app. |
 | Pockets | One row per BCA pocket (see below). The script writes each pocket's balance into **Balance now**. |
 | Credit Card | Card settings in A1:B8 (you fill these in). Below them, the script writes what you owe, the available limit, and every bill with its status. Use **My Budget → Refresh credit card** after editing the tab by hand. |
 
@@ -65,3 +66,33 @@ Pockets are kept in the **Pockets** tab, one row each: *Pocket* (name as in BCA)
 - Categories needed: *Pocket Top-up*, *Pocket Withdrawal*, *Pocket Adjustment* (all type Transfer), plus one Saving category per savings pocket.
 
 **Importing BCA emails.** The app doesn't read your email. Ask Claude to import the "Tambah Dana Poket" (into a pocket) and "Pindahkan Poket" (pocket to main account) mails. Each row keeps its BCA reference number in **Ref**, so running it again never adds the same mail twice, and mails dated before a pocket's start are skipped.
+
+## Report and forecast
+Open **Report** from the card on Home.
+
+**Everyday spending averages** (per day, per week, per month, and by category) use only *Variable* categories, over the last 4 weeks, 8 weeks or all history, up to yesterday. Behavior comes from column F of Categories, or from a default when it's blank: bills (Internet, Electricity, IPL, Vehicle Payments, Claude, Youtube, Mama, subscriptions) are *Fixed*; Apartment, gifts and similar are *One-off*; everything else is *Variable*. You can change it when you edit a category. A single item of Rp 500.000 or more that is at least 8 times the usual amount in its category (like an insurance payment filed under Other / Misc) is also shown as one-off. Income, savings, transfers, pocket moves, card payments and the old *Credit Card Debt* rows are never counted. Card purchases count on the day you buy.
+
+**Forecast to salary** needs a tab named **Forecast**:
+
+| A | B |
+|---|---|
+| Setting | Value |
+| Main account balance | (filled by the app) |
+| Balance as of | (filled by the app) |
+| Salary day | 28 |
+
+Type the balance you see in BCA with **Update balance**. The forecast starts from it, plus cash moves you log afterwards (income in; spending, savings, card payments and pocket top-ups out; pocket withdrawals in; card purchases don't move cash until the bill is paid). From there it subtracts the card bills due before salary, the unpaid *Fixed* lines of this month's budget (untick any you know fall after salary; planned savings are listed but off by default), and everyday spending for the days left at your average. *Busy case* adds a heavier-than-usual stretch. With only a few weeks of history this is a rough guide, and the screen says so.
+
+## Comic game mode: XP, streaks, missions and badges
+
+The whole app has a comic-book look and a small game on top. Nothing new is needed in the sheet: the game is worked out from your Transactions, Budget, Pockets and Credit Card tabs every time the app loads, so it can't be faked.
+
+- **Home**: your level and XP bar, the day streak, and this month's budget as a "boss" (its health is the budget left). Today's missions sit under it. **Plan** and **Categories** are in the Toolbox at the bottom of Home.
+- **Quests**: the 7-day streak calendar, a "nothing spent today" check-in (keeps the streak alive without a made-up transaction), the weekly missions and how XP works.
+- **Badges**: 12 badges in three groups (Logging, Saving, Control). Locked ones show progress or a hint.
+- **XP**: +10 per day you log something (+5 if logged the same day), +5 for a check-in, +10 when everyday spending stays under that day's allowance, savings XP (capped per day), +100 when a month ends at or under budget, +50 per card bill paid in full, plus weekly mission bonuses. Spending never earns XP and nothing takes XP away. Level n to n+1 costs 200 + 100 x (n - 1) XP.
+- **Everyday allowance**: the month's planned Variable expenses divided by the days in the month (see Behavior in Categories).
+- **Pop-ups, sound and buzz**: new badges and level-ups show a full-screen pop-up once. Saving plays a stamp animation and a short sound. The Toolbox has a Sound switch (it also turns off the phone buzz). Android phones can vibrate; iPhone Safari blocks it. With "reduce motion" on in the phone, animations stay still.
+- **What is stored**: only three small things, in the script's Script properties (not in the sheet): check-in days, the days a BCA balance was matched or saved, and which badges have already popped up. Delete the `game_v1` property to reset the pop-ups.
+
+Imported rows that carry a BCA reference (column K) don't count as logging, so importing emails can't farm the streak.
