@@ -22,11 +22,15 @@
  *                  Balance owed at start, Of which already billed); the summary and bill list
  *                  below them are rewritten by this script.
  *
+ *   Categories column F "Behavior" (optional): Fixed, Variable or One-off. Blank = a default from the
+ *                  category name (bills are Fixed, Apartment/gifts are One-off, the rest Variable).
+ *   Forecast     : settings in A:B (Main account balance, Balance as of, Salary day) for the Report screen.
+ *
  * Category types: Income, Saving, Expense count toward the month's totals. Transfer (used for
  * "Credit Card Payment") moves money without being spending, so it is left out of every total.
  */
 
-const TAB = { CAT: 'Categories', BUD: 'Budget', TX: 'Transactions', CARD: 'Credit Card', POCKET: 'Pockets' };
+const TAB = { CAT: 'Categories', BUD: 'Budget', TX: 'Transactions', CARD: 'Credit Card', POCKET: 'Pockets', FCST: 'Forecast' };
 const TYPES = ['Income', 'Saving', 'Expense', 'Transfer'];
 const CARD_PAY = 'Credit Card Payment';
 const CARD_ACCT = 'Card';
@@ -87,6 +91,7 @@ function getData(month) {
     card: set ? cardForClient_(set, computeCard_(set, txRows, today)) : null,
     limit: limitFor_(month, categories, txRows, budget),
     pockets: pocketsData_(categories, txRows),
+    forecast: forecastSummary_(categories, txRows, today),
     month: month,
     today: today,
     months: Array.from(months).sort(),
@@ -198,10 +203,12 @@ function saveCategory(c, month) {
       if (!cur) throw new Error('Category not found.');
       const moved = cur.group !== group;
       cur.name = name; cur.group = group; cur.type = c.type;
+      if (behaviorKey_(c.behavior)) { cur.behavior = behaviorKey_(c.behavior); cur.behaviorSet = true; }
       if (moved) placeInGroup_(cats, cur);
       if (oldName !== name) renameEverywhere_(oldName, name);
     } else {
-      placeInGroup_(cats, { group: group, name: name, type: c.type, active: true });
+      const b = behaviorKey_(c.behavior);
+      placeInGroup_(cats, { group: group, name: name, type: c.type, active: true, behavior: b || defaultBehavior_(name), behaviorSet: !!b });
     }
     writeCategories_(cats);
     return getData(month);
@@ -560,19 +567,297 @@ function importPocketMoves(moves) {
   });
 }
 
+/* ------------------------------ Report & forecast ------------------------------ */
+/*
+ * Everyday spending = Expense rows in Variable categories, minus single big items (>= 500.000 and at
+ * least 8x that category's usual amount), which are shown as one-off. Fixed and One-off categories are
+ * reported separately. Income, Saving, Transfer, pocket moves, card payments and the old "Credit Card
+ * Debt" rows are never part of spending averages. Card purchases count on the day they were made.
+ *
+ * Forecast = main BCA balance now - card bills due before the next salary - unpaid Fixed budget lines
+ * this month - expected everyday spending until the day before salary. Balance now = the balance you
+ * entered + cash moves logged since (rows created after the entry and dated on or after it).
+ */
+const OUTLIER_MIN = 500000, OUTLIER_TIMES = 8, MONTH_DAYS = 30.4;
+const REPORT_WINDOWS = { '4w': 28, '8w': 56, all: 0 };
+const LEGACY_CARD_DEBT = 'Credit Card Debt';
+
+function diffDays_(a, b) {
+  const pa = a.split('-').map(Number), pb = b.split('-').map(Number);
+  return Math.round((Date.UTC(pa[0], pa[1] - 1, pa[2]) - Date.UTC(pb[0], pb[1] - 1, pb[2])) / 864e5);
+}
+function weekday_(d) { const p = d.split('-').map(Number); return new Date(Date.UTC(p[0], p[1] - 1, p[2])).getUTCDay(); }
+function median_(a) {
+  if (!a.length) return 0;
+  const b = a.slice().sort((x, y) => x - y), m = b.length >> 1;
+  return b.length % 2 ? b[m] : (b[m - 1] + b[m]) / 2;
+}
+
+/** Expense rows that count as spending, each tagged fixed / variable / oneoff. */
+function spendingRows_(cats, txRows) {
+  const by = {};
+  cats.forEach(c => (by[c.name] = c));
+  const rows = [], amounts = {};
+  txRows.forEach(r => {
+    if (!r[0]) return;
+    const name = String(r[3]), c = by[name];
+    if ((c ? c.type : 'Expense') !== 'Expense' || name === LEGACY_CARD_DEBT) return;
+    const amount = num_(r[4]);
+    if (!(amount > 0)) return;
+    rows.push({ id: String(r[0]), date: dateKey_(r[1]), category: name, amount: amount, note: String(r[5] || ''),
+      account: String(r[7] || '') === CARD_ACCT ? CARD_ACCT : '', behavior: c ? c.behavior : 'Variable' });
+    (amounts[name] = amounts[name] || []).push(amount);
+  });
+  const med = {};
+  Object.keys(amounts).forEach(k => (med[k] = median_(amounts[k])));
+  rows.forEach(x => {
+    x.kind = x.behavior === 'Fixed' ? 'fixed' : x.behavior === 'One-off' ? 'oneoff'
+      : (x.amount >= OUTLIER_MIN && x.amount >= OUTLIER_TIMES * med[x.category]) ? 'oneoff' : 'variable';
+    x.why = x.kind === 'oneoff' ? (x.behavior === 'One-off' ? 'category' : 'large') : '';
+  });
+  return rows;
+}
+
+function getReport(windowKey) {
+  const key = REPORT_WINDOWS.hasOwnProperty(windowKey) ? windowKey : '8w';
+  const cats = getCategories_(), txRows = rows_(TAB.TX, TX_COLS);
+  const today = Utilities.formatDate(new Date(), tz_(), 'yyyy-MM-dd');
+  const rep = computeReport_(cats, txRows, today, key);
+  rep.forecast = computeForecast_(rep, cats, txRows, today);
+  return rep;
+}
+
+function computeReport_(cats, txRows, today, key) {
+  const all = spendingRows_(cats, txRows), last = addDays_(today, -1);
+  const past = all.filter(x => x.date <= last);
+  const out = { today: today, window: key, days: 0, from: '', to: last, confidence: 'low', empty: true };
+  if (!past.length) return out;
+  const first = past.reduce((m, x) => x.date < m ? x.date : m, past[0].date);
+  const span = REPORT_WINDOWS[key];
+  const from = span ? (addDays_(last, 1 - span) > first ? addDays_(last, 1 - span) : first) : first;
+  const days = diffDays_(last, from) + 1;
+  if (days < 1) return out;
+  const inWin = past.filter(x => x.date >= from);
+
+  const dayTotal = {};
+  for (let i = 0; i < days; i++) dayTotal[addDays_(from, i)] = 0;
+  const catTot = { variable: {}, fixed: {} }, oneoff = [];
+  let ev = 0, fx = 0, oo = 0;
+  inWin.forEach(x => {
+    if (x.kind === 'variable') { ev += x.amount; dayTotal[x.date] += x.amount; catTot.variable[x.category] = (catTot.variable[x.category] || 0) + x.amount; }
+    else if (x.kind === 'fixed') { fx += x.amount; catTot.fixed[x.category] = (catTot.fixed[x.category] || 0) + x.amount; }
+    else { oo += x.amount; oneoff.push({ id: x.id, date: x.date, category: x.category, amount: x.amount, note: x.note, why: x.why }); }
+  });
+  const vals = Object.keys(dayTotal).map(d => dayTotal[d]);
+  const avg = ev / days, sd = Math.sqrt(vals.reduce((a, v) => a + (v - avg) * (v - avg), 0) / days);
+  const list = o => Object.keys(o).map(n => ({ name: n, total: o[n], perDay: o[n] / days, perMonth: o[n] / days * MONTH_DAYS }))
+    .sort((a, b) => b.total - a.total);
+  const wd = [0, 0, 0, 0, 0, 0, 0], wn = [0, 0, 0, 0, 0, 0, 0];
+  Object.keys(dayTotal).forEach(d => { const w = weekday_(d); wd[w] += dayTotal[d]; wn[w]++; });
+
+  // Calendar months and Monday-to-Sunday weeks over all history up to yesterday.
+  const months = {}, weeks = {};
+  past.forEach(x => {
+    const m = x.date.slice(0, 7), mm = months[m] || (months[m] = { month: m, everyday: 0, fixed: 0, oneoff: 0 });
+    mm[x.kind === 'variable' ? 'everyday' : x.kind] += x.amount;
+    if (x.kind === 'variable') {
+      const w = addDays_(x.date, -((weekday_(x.date) + 6) % 7));
+      weeks[w] = (weeks[w] || 0) + x.amount;
+    }
+  });
+  const monthList = Object.keys(months).sort().map(m => {
+    const mm = months[m];
+    mm.partial = first > m + '-01' || last < ymd_(+m.slice(0, 4), +m.slice(5, 7), 31);
+    return mm;
+  });
+  const weekList = Object.keys(weeks).sort().slice(-10).map(w => ({ start: w, everyday: weeks[w],
+    partial: w < first || addDays_(w, 6) > last }));
+  out.empty = false;
+  out.from = from; out.days = days;
+  out.confidence = days < 30 ? 'low' : days < 90 ? 'fair' : 'good';
+  out.everyday = { total: ev, perDay: avg, perWeek: avg * 7, perMonth: avg * MONTH_DAYS, sd: sd, byCategory: list(catTot.variable) };
+  out.fixed = { total: fx, perMonth: fx / days * MONTH_DAYS, byCategory: list(catTot.fixed) };
+  out.oneoff = { total: oo, items: oneoff.sort((a, b) => b.date.localeCompare(a.date)) };
+  out.weekday = wd.map((t, i) => ({ day: i, avg: wn[i] ? t / wn[i] : 0 }));
+  out.months = monthList;
+  out.weeks = weekList;
+  return out;
+}
+
+function forecastSettings_() {
+  const s = SpreadsheetApp.getActive().getSheetByName(TAB.FCST);
+  if (!s) return null;
+  const n = Math.max(s.getLastRow(), 1), vals = n > 0 ? s.getRange(1, 1, Math.min(n, 12), 2).getValues() : [];
+  const find = label => vals.findIndex(x => String(x[0]).trim().toLowerCase() === label);
+  const val = label => { const i = find(label); return i < 0 ? '' : vals[i][1]; };
+  const bal = val('main account balance'), at = val('balance as of');
+  const day = Math.round(num_(val('salary day')));
+  return { sheet: s, rowOf: label => find(label) + 1,
+    balance: bal === '' || bal === null ? null : num_(bal),
+    asOf: at instanceof Date ? at.getTime() : (typeof at === 'string' && at ? millis_(at) : 0),
+    salaryDay: day >= 1 && day <= 31 ? day : 28 };
+}
+
+/** A Created cell as milliseconds: a real date, or text like "2026-12-12 19:50". */
+function millis_(v) {
+  if (v instanceof Date) return v.getTime();
+  const m = String(v || '').match(/^(\d{4})-(\d{1,2})-(\d{1,2})[ T]+(\d{1,2}):(\d{2})/);
+  return m ? new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]).getTime() : 0;
+}
+
+/** Change in the main account from rows logged after the balance was entered. */
+function cashSince_(txRows, cats, asOf, tz) {
+  const by = {};
+  cats.forEach(c => (by[c.name] = c.type));
+  const asOfDate = Utilities.formatDate(new Date(asOf), tz, 'yyyy-MM-dd');
+  let d = 0;
+  txRows.forEach(r => {
+    if (!r[0] || !(millis_(r[6]) > asOf) || dateKey_(r[1]) < asOfDate) return;
+    const name = String(r[3]), type = by[name] || 'Expense', a = num_(r[4]);
+    if (type === 'Income') d += a;
+    else if (type === 'Saving') d -= a;
+    else if (type === 'Expense') { if (String(r[7] || '') !== CARD_ACCT) d -= a; }
+    else if (name === CARD_PAY || name === POCKET_IN) d -= a;
+    else if (name === POCKET_OUT) d += a;
+  });
+  return d;
+}
+
+function nextSalary_(today, day) {
+  const p = today.split('-').map(Number), here = ymd_(p[0], p[1], day);
+  return today <= here ? here : ymd_(p[0], p[1] + 1, day);
+}
+
+function computeForecast_(rep, cats, txRows, today) {
+  const set = forecastSettings_();
+  if (!set) return { ready: false, reason: 'tab' };
+  const salaryDate = nextSalary_(today, set.salaryDay), daysLeft = diffDays_(salaryDate, today);
+  const base = { ready: false, salaryDay: set.salaryDay, salaryDate: salaryDate, daysLeft: daysLeft };
+  if (set.balance === null || !set.asOf) return Object.assign(base, { reason: 'balance' });
+  if (rep.empty) return Object.assign(base, { reason: 'data' });
+
+  const tz = tz_(), since = cashSince_(txRows, cats, set.asOf, tz), balanceNow = Math.round(set.balance + since);
+
+  // Card bills that fall due before the salary (anything unpaid, including overdue).
+  const bills = [];
+  const card = cardSettings_();
+  if (card) computeCard_(card, txRows, today).bills.forEach(b => {
+    if (b.left > 0 && b.due <= salaryDate) bills.push({ label: 'Card bill', statement: b.statement, due: b.due, amount: Math.round(b.left) });
+  });
+
+  // Budgeted Fixed bills (and planned savings, optional) not yet paid in the months this period touches.
+  const months = [];
+  for (let i = 0; i < daysLeft; i++) { const m = addDays_(today, i).slice(0, 7); if (months.indexOf(m) < 0) months.push(m); }
+  const planned = {}, spent = {};
+  rows_(TAB.BUD, 3).forEach(r => { const m = monthKey_(r[0]); if (months.indexOf(m) >= 0 && r[1]) planned[m + '|' + r[1]] = (planned[m + '|' + r[1]] || 0) + num_(r[2]); });
+  txRows.forEach(r => {
+    if (!r[0]) return;
+    const m = monthKey_(r[2]) || dateKey_(r[1]).slice(0, 7);
+    if (months.indexOf(m) >= 0) spent[m + '|' + r[3]] = (spent[m + '|' + r[3]] || 0) + num_(r[4]);
+  });
+  const lines = [];
+  months.forEach(m => cats.forEach(c => {
+    const isFixed = c.type === 'Expense' && c.behavior === 'Fixed', isSaving = c.type === 'Saving';
+    if (!isFixed && !isSaving) return;
+    const left = (planned[m + '|' + c.name] || 0) - (spent[m + '|' + c.name] || 0);
+    if (left > 0) lines.push({ category: c.name, month: m, amount: Math.round(left), kind: isFixed ? 'fixed' : 'saving', include: isFixed });
+  }));
+
+  // Everyday spending: today's share is what the average still leaves for today.
+  const todayVar = spendingRows_(cats, txRows).filter(x => x.date === today && x.kind === 'variable').reduce((a, x) => a + x.amount, 0);
+  const avg = rep.everyday.perDay, sd = rep.everyday.sd, n = daysLeft;
+  const typical = n ? Math.max(0, avg * n - todayVar) : 0;
+  const busy = n ? Math.max(typical, avg * n + 1.28 * sd * Math.sqrt(n) - todayVar) : 0;
+  const f = {
+    ready: true, salaryDay: set.salaryDay, salaryDate: salaryDate, daysLeft: daysLeft,
+    balance: { entered: Math.round(set.balance), asOf: Utilities.formatDate(new Date(set.asOf), tz, 'yyyy-MM-dd HH:mm'), since: Math.round(since), now: balanceNow },
+    bills: bills, lines: lines,
+    everyday: { perDay: Math.round(avg), days: n, todaySpent: Math.round(todayVar), typical: Math.round(typical), busy: Math.round(busy) },
+    confidence: rep.confidence, basedOnDays: rep.days
+  };
+  Object.assign(f, forecastResult_(f));
+  return f;
+}
+
+/** Verdict and end-of-period balances from the forecast parts, with the default line selection. */
+function forecastResult_(f) {
+  const bills = f.bills.reduce((a, b) => a + b.amount, 0), lines = f.lines.filter(l => l.include).reduce((a, l) => a + l.amount, 0);
+  const typical = f.balance.now - bills - lines - f.everyday.typical, busy = f.balance.now - bills - lines - f.everyday.busy;
+  return { endTypical: Math.round(typical), endBusy: Math.round(busy),
+    verdict: busy >= 0 ? 'safe' : typical >= 0 ? 'tight' : 'short',
+    perDayAllowance: f.daysLeft ? Math.round((f.balance.now - bills - lines) / f.daysLeft) : 0 };
+}
+
+/** Small version for the Home screen. Never lets a report problem break the rest of the app. */
+function forecastSummary_(cats, txRows, today) {
+  try {
+    const f = computeForecast_(computeReport_(cats, txRows, today, '8w'), cats, txRows, today);
+    if (!f.ready) return { ready: false, reason: f.reason, salaryDate: f.salaryDate, daysLeft: f.daysLeft };
+    return { ready: true, verdict: f.verdict, endTypical: f.endTypical, endBusy: f.endBusy, salaryDate: f.salaryDate, daysLeft: f.daysLeft };
+  } catch (e) { return null; }
+}
+
+/** The balance you see in BCA right now (main account only). Needs the Forecast tab. */
+function saveBalance(amount, windowKey) {
+  const a = Math.round(num_(amount));
+  if (!/\d/.test(String(amount)) || !(a >= 0)) throw new Error('Type the balance you see in BCA.');
+  return withLock_(() => {
+    const set = forecastSettings_();
+    if (!set) throw new Error('Add the "Forecast" tab first (see the README).');
+    const r1 = set.rowOf('main account balance'), r2 = set.rowOf('balance as of');
+    if (!r1 || !r2) throw new Error('The Forecast tab needs the rows "Main account balance" and "Balance as of".');
+    set.sheet.getRange(r1, 2).setValue(a);
+    set.sheet.getRange(r2, 2).setValue(new Date());
+    return getReport(windowKey);
+  });
+}
+
+function saveSalaryDay(day, windowKey) {
+  const d = Math.round(num_(day));
+  if (!(d >= 1 && d <= 31)) throw new Error('Salary day must be 1 to 31.');
+  return withLock_(() => {
+    const set = forecastSettings_();
+    if (!set) throw new Error('Add the "Forecast" tab first (see the README).');
+    const r = set.rowOf('salary day');
+    if (!r) throw new Error('The Forecast tab needs a "Salary day" row.');
+    set.sheet.getRange(r, 2).setValue(d);
+    return getReport(windowKey);
+  });
+}
+
 /* ------------------------------ Helpers ------------------------------ */
 
 function getCategories_() {
-  return rows_(TAB.CAT, 5)
+  return rows_(TAB.CAT, 6)
     .filter(r => String(r[1]).trim())
-    .map((r, i) => ({
-      group: String(r[0]).trim() || 'Other',
-      name: String(r[1]).trim(),
-      type: TYPES.indexOf(String(r[2]).trim()) >= 0 ? String(r[2]).trim() : 'Expense',
-      order: Number(r[3]) || 1000 + i,
-      active: r[4] === true || String(r[4]).toUpperCase() === 'TRUE'
-    }))
+    .map((r, i) => {
+      const name = String(r[1]).trim(), set = behaviorKey_(r[5]);
+      return {
+        group: String(r[0]).trim() || 'Other',
+        name: name,
+        type: TYPES.indexOf(String(r[2]).trim()) >= 0 ? String(r[2]).trim() : 'Expense',
+        order: Number(r[3]) || 1000 + i,
+        active: r[4] === true || String(r[4]).toUpperCase() === 'TRUE',
+        behavior: set || defaultBehavior_(name),
+        behaviorSet: !!set
+      };
+    })
     .sort((a, b) => a.order - b.order);
+}
+
+/* ---- Behavior: how a category counts in the Report. Fixed = regular bills, One-off = rare big items,
+ * Variable = everyday spending (the only one that feeds the daily average). ---- */
+const BEHAVIORS = ['Fixed', 'Variable', 'One-off'];
+const FIXED_DEFAULT = ['Internet', 'Electricity', 'IPL', 'Vehicle Payments', 'Claude', 'Youtube', 'Mama', 'Health Insurance',
+  'Insurance Mama', 'Student Loan', 'Other Loan', 'Alimony/Child Support', 'Federal Taxes', 'State/Local Taxes', 'Other Obligation',
+  'Newspaper', 'Magazines', 'Dues/Memberships', 'Other Subscription', 'Laravel'];
+const ONEOFF_DEFAULT = ['Apartment', 'Gifts Given', 'Charitable Donations', 'Religious Donations', 'Vacation/Travel', 'Ke Sby', 'Doctor/Dentist'];
+function behaviorKey_(v) {
+  const t = String(v || '').trim().toLowerCase().replace(/[\s_]/g, '');
+  return t === 'fixed' ? 'Fixed' : t === 'variable' ? 'Variable' : (t === 'one-off' || t === 'oneoff') ? 'One-off' : '';
+}
+function defaultBehavior_(name) {
+  return FIXED_DEFAULT.indexOf(name) >= 0 ? 'Fixed' : ONEOFF_DEFAULT.indexOf(name) >= 0 ? 'One-off' : 'Variable';
 }
 
 /** Remove cat from the list (if present) and insert it after the last item of its group. */
@@ -586,10 +871,12 @@ function placeInGroup_(cats, cat) {
 
 function writeCategories_(cats) {
   const s = sheet_(TAB.CAT);
+  if (s.getMaxColumns() < 6) s.insertColumnsAfter(s.getMaxColumns(), 6 - s.getMaxColumns());
+  if (!s.getRange(1, 6).getValue()) s.getRange(1, 6).setValue('Behavior');
   const last = s.getLastRow();
-  if (last > 1) s.getRange(2, 1, last - 1, 5).clearContent();
+  if (last > 1) s.getRange(2, 1, last - 1, 6).clearContent();
   if (!cats.length) return;
-  s.getRange(2, 1, cats.length, 5).setValues(cats.map((c, i) => [c.group, c.name, c.type, i + 1, !!c.active]));
+  s.getRange(2, 1, cats.length, 6).setValues(cats.map((c, i) => [c.group, c.name, c.type, i + 1, !!c.active, c.behaviorSet ? c.behavior : '']));
 }
 
 function renameEverywhere_(oldName, newName) {

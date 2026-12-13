@@ -177,6 +177,30 @@ nav.tabs .add svg{width:28px;height:28px}
 .pkw .v{font-weight:650;font-size:17px}
 .pkw .alert{color:var(--bad);font-size:13px;margin-top:8px}
 
+/* Report */
+.fc .verdict{border-radius:12px;padding:12px;font-weight:600;line-height:1.4;margin:6px 0 12px;background:var(--accent-soft);color:var(--accent)}
+.fc .verdict.tight{background:var(--warn-soft);color:var(--warn)} .fc .verdict.short{background:var(--bad-soft);color:var(--bad)}
+.fc .ln,.rp .ln{display:flex;justify-content:space-between;gap:10px;padding:8px 0;border-top:1px solid var(--line);font-size:14px;align-items:flex-start}
+.fc .ln:first-of-type{border-top:0}
+.fc .ln small,.rp .ln small{display:block;color:var(--muted);font-size:12px;font-weight:400}
+.fc .ln label{display:flex;gap:8px;align-items:flex-start;min-width:0}
+.fc .ln input[type=checkbox]{margin-top:3px;accent-color:var(--accent)}
+.fc .total{font-weight:700}
+.fc .ln .num,.rp .ln .num{white-space:nowrap}
+.fc .two{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:4px 0}
+.fc .two .k,.rp .k{color:var(--muted);font-size:12px}
+.fc .two .v{font-weight:700;font-size:17px}
+.fc .edit{display:flex;gap:8px;margin-top:10px} .fc .edit .input{flex:1;min-width:0;padding:9px 10px} .fc .edit button{flex:none;padding:9px 12px}
+.fc .note{color:var(--muted);font-size:12px;margin-top:10px;line-height:1.5}
+.rp .three{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;text-align:center}
+.rp .three .v{font-weight:700;font-size:15px;white-space:nowrap}
+.rp .bar2{height:6px;background:var(--line);border-radius:9px;overflow:hidden;margin-top:5px}
+.rp .bar2 i{display:block;height:100%;background:var(--accent)}
+.rp .wd{display:flex;gap:6px;align-items:flex-end;margin-top:10px}
+.rp .wd div{flex:1;text-align:center;font-size:11px;color:var(--muted);display:flex;flex-direction:column;justify-content:flex-end;height:100px}
+.rp .wd i{display:block;background:var(--accent);border-radius:5px 5px 0 0;min-height:2px;margin-bottom:3px}
+.tag.partial{background:var(--warn-soft);color:var(--warn)}
+
 /* Categories */
 .crow{display:flex;align-items:center;gap:10px;border-top:1px solid var(--line);padding:10px 12px 10px 16px}
 .crow:first-child{border-top:0}
@@ -215,6 +239,7 @@ nav.tabs .add svg{width:28px;height:28px}
   <section id="v-cats" hidden></section>
   <section id="v-card" hidden></section>
   <section id="v-pockets" hidden></section>
+  <section id="v-report" hidden></section>
 </main>
 
 <nav class="tabs">
@@ -288,7 +313,7 @@ nav.tabs .add svg{width:28px;height:28px}
 
 <script>
 /* ================= State & API ================= */
-const S = { month:null, view:'home', data:null, showAll:false, wPocket:'', wMonth:'', matchOpen:null, planDraft:null, planDirty:false, histFilter:'', editCat:null };
+const S = { month:null, view:'home', data:null, showAll:false, rwin:'8w', report:null, fcOff:{}, fcOn:{}, editBal:false, editDay:false, wPocket:'', wMonth:'', matchOpen:null, planDraft:null, planDirty:false, histFilter:'', editCat:null };
 const F = { id:null, type:'Expense', category:null, account:'', armedOver:false, limitKind:'next', limitOrig:'', pocket:'', adj:false };
 const CC_PAY = 'Credit Card Payment', P_IN = 'Pocket Top-up', P_OUT = 'Pocket Withdrawal', P_ADJ = 'Pocket Adjustment';
 let busy = 0;
@@ -310,6 +335,7 @@ function setBusy(d){ busy += d; document.getElementById('loading').hidden = busy
 /* ================= Formatting ================= */
 const nf = new Intl.NumberFormat('id-ID');
 const rp = n => 'Rp ' + nf.format(Math.round(n || 0));
+const rpS = n => n < 0 ? '−' + rp(-n) : rp(n);
 const MONTHS = ['January','February','March','April','May','June','July','August','September','October','November','December'];
 const monthName = m => { const [y, mm] = m.split('-'); return MONTHS[+mm - 1] + ' ' + y; };
 const addMonth = (m, d) => { let [y, mm] = m.split('-').map(Number); mm += d; while (mm < 1) { mm += 12; y--; } while (mm > 12) { mm -= 12; y++; } return y + '-' + String(mm).padStart(2, '0'); };
@@ -367,13 +393,13 @@ function barClass(pct, type){
 function render(){
   if (!S.data) return;
   $('monthLabel').textContent = monthName(S.month);
-  $('viewLabel').textContent = { home:'Overview', history:'Transactions', plan:'Plan budget', cats:'Categories', card:'Credit card', pockets:'BCA pockets' }[S.view];
+  $('viewLabel').textContent = { home:'Overview', history:'Transactions', plan:'Plan budget', cats:'Categories', card:'Credit card', pockets:'BCA pockets', report:'Report' }[S.view];
   if (S.view === 'pockets' && !S.data.pockets) S.view = 'home';
-  ['home','history','plan','cats','card','pockets'].forEach(v => $('v-' + v).hidden = v !== S.view);
+  ['home','history','plan','cats','card','pockets','report'].forEach(v => $('v-' + v).hidden = v !== S.view);
   document.querySelectorAll('nav.tabs [data-view]').forEach(b => b.classList.toggle('on', b.dataset.view === S.view));
-  $('prevM').style.visibility = $('nextM').style.visibility = (S.view === 'cats' || S.view === 'card' || S.view === 'pockets') ? 'hidden' : 'visible';
+  $('prevM').style.visibility = $('nextM').style.visibility = (S.view === 'cats' || S.view === 'card' || S.view === 'pockets' || S.view === 'report') ? 'hidden' : 'visible';
   if (S.view === 'card' && !S.data.card) S.view = 'home';
-  ({ home:renderHome, history:renderHistory, plan:renderPlan, cats:renderCats, card:renderCard, pockets:renderPockets })[S.view]();
+  ({ home:renderHome, history:renderHistory, plan:renderPlan, cats:renderCats, card:renderCard, pockets:renderPockets, report:renderReport })[S.view]();
 }
 
 function renderHome(){
@@ -395,7 +421,7 @@ function renderHome(){
   <div class="minis">
     ${mini('Income received', T.Income, '')}
     ${mini('Saved', T.Saving, 'save')}
-  </div>${cardWidget()}${pocketWidget()}`;
+  </div>${reportWidget()}${cardWidget()}${pocketWidget()}`;
 
   // Expenses first (what you check most), then savings, then income.
   const rank = { Expense:0, Saving:1, Income:2 };
@@ -431,6 +457,7 @@ function renderHome(){
   $('v-home').querySelectorAll('.row[data-cat]').forEach(el => el.onclick = () => openSheet({ category: el.dataset.cat }));
   if ($('ccOpen')) $('ccOpen').onclick = () => go('card');
   if ($('pkOpen')) $('pkOpen').onclick = () => go('pockets');
+  if ($('rpOpen')) $('rpOpen').onclick = () => go('report');
 }
 /* ================= BCA pockets ================= */
 const pocketFor = cat => { const P = S.data.pockets; return P ? P.list.find(p => p.categories.indexOf(cat) >= 0) : null; };
@@ -494,6 +521,104 @@ function renderPockets(){
     };
   }
 }
+
+/* ================= Report & forecast ================= */
+const WDAYS = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
+function reportWidget(){
+  const f = S.data.forecast; if (!f) return '';
+  let head, body;
+  if (f.ready) {
+    const txt = { safe:'Should last until salary', tight:'Tight until salary', short:'May run short before salary' }[f.verdict];
+    head = txt; body = f.endTypical < 0 ? `<div class="sub num"><span>Short by about ${rp(-f.endTypical)} before ${dmy(f.salaryDate)}</span></div>`
+      : `<div class="sub num"><span>Left on ${dmy(f.salaryDate)}: about ${rp(f.endTypical)}</span><span>${f.endBusy < 0 ? 'Busy case short ' + rp(-f.endBusy) : 'Busy case ' + rp(f.endBusy)}</span></div>`;
+  } else {
+    head = 'Spending report';
+    body = `<div class="sub"><span>${f.reason === 'balance' ? 'Enter your BCA balance to see the forecast' : f.reason === 'tab' ? 'Averages and patterns' : 'Not enough history yet'}</span></div>`;
+  }
+  return `<button class="card cc" id="rpOpen"><div class="top2"><span class="label">Report · forecast</span><span class="label">›</span></div>
+    <div class="v ${f.ready && f.verdict !== 'safe' ? 'over' : ''}" style="font-size:18px;font-weight:650">${head}</div>${body}</button>`;
+}
+async function loadReport(){
+  S.report = await api('getReport', S.rwin); render();
+}
+/** The forecast with whatever bill lines are ticked (the server's defaults unless changed). */
+function fcCalc(f){
+  const on = l => { const k = l.category + '|' + l.month; return k in S.fcOn ? S.fcOn[k] : l.include; };
+  const bills = f.bills.reduce((a, b) => a + b.amount, 0), lines = f.lines.filter(on).reduce((a, l) => a + l.amount, 0);
+  const typical = f.balance.now - bills - lines - f.everyday.typical, busy = f.balance.now - bills - lines - f.everyday.busy;
+  return { on, bills, lines, typical, busy, verdict: busy >= 0 ? 'safe' : typical >= 0 ? 'tight' : 'short',
+    allowance: f.daysLeft ? Math.round((f.balance.now - bills - lines) / f.daysLeft) : 0 };
+}
+function forecastCard(r){
+  const f = r.forecast;
+  const editBal = `<div class="edit"><input class="input num" inputmode="numeric" id="balAmt" placeholder="Balance in BCA now" autocomplete="off"><button class="primary" id="balSave" style="width:auto">Save</button></div>`;
+  if (!f.ready) {
+    const msg = f.reason === 'tab' ? `Add a tab named <b>Forecast</b> to your sheet (see the README) to turn on the forecast.`
+      : f.reason === 'balance' ? `Type the main BCA balance you see now. The forecast starts from it.`
+      : `The forecast needs at least one full day of recorded spending.`;
+    return `<div class="card fc"><div style="font-weight:650">Will my money last until salary?</div><div class="note" style="margin-top:6px">${msg}</div>${f.reason === 'balance' ? editBal : ''}</div>`;
+  }
+  const c = fcCalc(f), cls = c.verdict === 'safe' ? '' : c.verdict;
+  const words = c.verdict === 'safe' ? `Should last. Even in a busy case about ${rp(c.busy)} is left on ${dmy(f.salaryDate)}.`
+    : c.verdict === 'tight' ? `Tight. Typical spending leaves ${rp(c.typical)}, but a busy case ends ${rp(-c.busy)} short.`
+    : `Short. At typical spending you run out about ${rp(-c.typical)} before ${dmy(f.salaryDate)}.`;
+  const lineHtml = (l, saving) => { const k = esc(l.category + '|' + l.month);
+    return `<div class="ln"><label><input type="checkbox" data-ln="${k}" ${c.on(l) ? 'checked' : ''}><span>${esc(l.category)}<small>${saving ? 'planned saving, ' : 'budget not yet paid, '}${esc(monthName(l.month))}</small></span></label><span class="num">−${rp(l.amount)}</span></div>`; };
+  let h = `<div class="card fc"><div style="font-weight:650">Will my money last until salary?</div>
+    <div class="note" style="margin:2px 0 0">Until salary on ${dmy(f.salaryDate)} · ${f.daysLeft} day${f.daysLeft === 1 ? '' : 's'} · <button class="toggle-link" id="dayEdit" style="padding:0">salary day ${f.salaryDay}</button></div>
+    ${S.editDay ? `<div class="edit"><input class="input num" inputmode="numeric" id="dayVal" value="${f.salaryDay}" maxlength="2"><button class="primary" id="daySave" style="width:auto">Save</button></div>` : ''}
+    <div class="verdict ${cls}">${words}</div>
+    <div class="ln"><span>Balance in BCA now<small>You entered ${rp(f.balance.entered)} on ${dmy(f.balance.asOf.slice(0, 10))}${f.balance.since ? `, ${f.balance.since > 0 ? '+' : '−'}${rp(Math.abs(f.balance.since))} since from logged transactions` : ''}</small></span><span class="num total">${rp(f.balance.now)}</span></div>`;
+  f.bills.forEach(b => h += `<div class="ln"><span>${esc(b.label)}<small>statement ${dmy(b.statement)}, due ${dmy(b.due)}</small></span><span class="num">−${rp(b.amount)}</span></div>`);
+  f.lines.filter(l => l.kind === 'fixed').forEach(l => h += lineHtml(l, false));
+  h += `<div class="ln"><span>Everyday spending<small>${f.everyday.days} day${f.everyday.days === 1 ? '' : 's'} × ${rp(f.everyday.perDay)}${f.everyday.todaySpent ? `, minus ${rp(f.everyday.todaySpent)} already spent today` : ''}</small></span><span class="num">−${rp(f.everyday.typical)}</span></div>`;
+  h += `<div class="two num"><div><div class="k">Left on salary day, typical</div><div class="v ${c.typical < 0 ? 'bad' : ''}">${rpS(c.typical)}</div></div><div><div class="k">Busy case</div><div class="v ${c.busy < 0 ? 'bad' : ''}">${rpS(c.busy)}</div></div></div>`;
+  h += `<div class="note" style="margin-top:2px">You can spend about <b>${rp(Math.max(0, c.allowance))}</b> a day and still cover the bills above.</div>`;
+  const sv = f.lines.filter(l => l.kind === 'saving');
+  if (sv.length) h += `<div class="ghead" style="padding:12px 0 0"><span>Planned savings (optional)</span></div>` + sv.map(l => lineHtml(l, true)).join('');
+  h += `<div class="note">Busy case = a heavier stretch than usual. Based on ${f.basedOnDays} days of history (${r.confidence}). A rough guide, not a promise. Untick a bill you know falls after salary.</div>
+    <div class="actions" style="margin-bottom:0"><button class="secondary" id="balOpen">Update balance</button></div>${S.editBal ? editBal : ''}</div>`;
+  return h;
+}
+function renderReport(){
+  const r = S.report;
+  if (!r) { $('v-report').innerHTML = `<button class="backb" onclick="go('home')">‹ Back</button><div class="skeleton"></div><div class="skeleton"></div>`; return; }
+  let h = `<button class="backb" onclick="go('home')">‹ Back</button>` + forecastCard(r);
+  h += `<div class="seg" id="rWin" style="margin-top:6px">${[['4w','4 weeks'],['8w','8 weeks'],['all','All']].map(([k, t]) => `<button data-w="${k}" class="${S.rwin === k ? 'on' : ''}">${t}</button>`).join('')}</div>`;
+  if (r.empty) h += `<div class="card empty">No full day of spending recorded yet.</div>`;
+  else {
+    const e = r.everyday, sh = x => e.total ? Math.round(x / e.total * 100) : 0;
+    h += `<div class="card rp"><div style="font-weight:650">Everyday spending</div>
+      <div class="note" style="color:var(--muted);font-size:12px;margin:2px 0 10px">${dmy(r.from)} – ${dmy(r.to)} · ${r.days} days · ${r.confidence === 'low' ? 'few days, rough' : r.confidence === 'fair' ? 'fair amount of history' : 'good amount of history'}</div>
+      <div class="three num"><div><div class="k">Per day</div><div class="v">${rp(e.perDay)}</div></div><div><div class="k">Per week</div><div class="v">${rp(e.perWeek)}</div></div><div><div class="k">Per month</div><div class="v">${rp(e.perMonth)}</div></div></div></div>`;
+    h += `<div class="ghead"><span>What it goes on</span><span>per day · per month</span></div><div class="list rp">` + e.byCategory.map(c =>
+      `<div class="pk"><div class="l1"><span class="nm">${esc(c.name)}</span><span class="num">${rp(c.perDay)} · ${rp(c.perMonth)}</span></div><div class="bar2"><i style="width:${sh(c.total)}%"></i></div><div class="meta">${sh(c.total)}% of everyday spending</div></div>`).join('') + `</div>`;
+    if (r.fixed.byCategory.length) h += `<div class="ghead"><span>Fixed bills</span><span class="num">${rp(r.fixed.perMonth)} / month</span></div><div class="list rp">` +
+      r.fixed.byCategory.map(c => `<div class="ln" style="padding:10px 16px"><span>${esc(c.name)}</span><span class="num">${rp(c.perMonth)} / month</span></div>`).join('') + `</div>`;
+    if (r.oneoff.items.length) h += `<div class="ghead"><span>One-off, not in the averages</span><span class="num">${rp(r.oneoff.total)}</span></div><div class="list rp">` +
+      r.oneoff.items.map(i => `<div class="ln" style="padding:10px 16px"><span>${esc(i.category)}<small>${dmy(i.date)}${i.note ? ' · ' + esc(i.note) : ''} · ${i.why === 'large' ? 'unusually large' : 'one-off category'}</small></span><span class="num">${rp(i.amount)}</span></div>`).join('') + `</div>`;
+    if (r.weeks.length) h += `<div class="ghead"><span>Everyday per week</span><span>Mon – Sun</span></div><div class="list rp">` +
+      r.weeks.slice().reverse().map(w => `<div class="ln" style="padding:10px 16px"><span>${dmy(w.start)} – ${dmy(addDaysStr(w.start, 6))}${w.partial ? ' <span class="tag partial">partial</span>' : ''}</span><span class="num">${rp(w.everyday)}</span></div>`).join('') + `</div>`;
+    h += `<div class="ghead"><span>By month</span><span>everyday</span></div><div class="list rp">` +
+      r.months.slice().reverse().map(m => `<div class="ln" style="padding:10px 16px"><span>${esc(monthName(m.month))}${m.partial ? ' <span class="tag partial">partial</span>' : ''}<small>fixed ${rp(m.fixed)} · one-off ${rp(m.oneoff)}</small></span><span class="num">${rp(m.everyday)}</span></div>`).join('') + `</div>`;
+    const mx = Math.max.apply(null, r.weekday.map(w => w.avg).concat([1]));
+    h += `<div class="card rp"><div style="font-weight:650">Average by weekday</div><div class="wd">` + [1,2,3,4,5,6,0].map(i => { const w = r.weekday[i];
+      return `<div><i style="height:${Math.round(w.avg / mx * 56)}px"></i>${WDAYS[i]}<br><span class="num">${Math.round(w.avg / 1000)}k</span></div>`; }).join('') + `</div></div>`;
+  }
+  h += `<p style="color:var(--muted);font-size:12px;text-align:center;margin:16px">Everyday = Variable categories, without single big items. Income, savings, transfers, pocket moves and card payments are left out. Card purchases count on the day you buy. Change a category's behavior in Categories.</p>`;
+  $('v-report').innerHTML = h;
+
+  $('v-report').querySelectorAll('[data-ln]').forEach(cb => cb.onchange = () => { S.fcOn[cb.dataset.ln] = cb.checked; renderReport(); });
+  $('v-report').querySelectorAll('#rWin button').forEach(b => b.onclick = () => { S.rwin = b.dataset.w; pref('rwin', S.rwin); loadReport(); });
+  const bo = $('balOpen'); if (bo) bo.onclick = () => { S.editBal = !S.editBal; renderReport(); setTimeout(() => $('balAmt') && $('balAmt').focus(), 30); };
+  const ba = $('balAmt'); if (ba) { ba.oninput = () => { const v = digits(ba.value); ba.value = v ? nf.format(v) : ''; };
+    $('balSave').onclick = async () => { if (ba.value === '') return toast('Type the balance from BCA', true);
+      S.report = await api('saveBalance', digits(ba.value), S.rwin); S.editBal = false; S.data.forecast = null; S.fcOn = {}; render(); toast('Balance saved'); refreshForecast(); }; }
+  const de = $('dayEdit'); if (de) de.onclick = () => { S.editDay = !S.editDay; renderReport(); };
+  const ds = $('daySave'); if (ds) ds.onclick = async () => { S.report = await api('saveSalaryDay', digits($('dayVal').value), S.rwin); S.editDay = false; render(); toast('Salary day saved'); refreshForecast(); };
+}
+const addDaysStr = (d, n) => { const x = new Date(d + 'T12:00'); x.setDate(x.getDate() + n); return iso(x); };
+async function refreshForecast(){ try { const d = await api('getData', S.month); S.data = d; } catch (_) {} }
 
 /* ================= Credit card ================= */
 const STATUS = { Paid:'Paid', Running:'This cycle', Unpaid:'Unpaid', 'Partly paid':'Partly paid', Overdue:'Overdue' };
@@ -691,6 +816,8 @@ function renderCats(){
     <div style="font-weight:650;margin-bottom:10px">${e ? 'Edit category' : 'Add a category'}</div>
     <div class="field"><input class="input" id="cName" placeholder="Name, e.g. Coffee" value="${e ? esc(e.name) : ''}"></div>
     <div class="seg" id="cType">${['Expense','Income','Saving','Transfer'].map(t => `<button data-type="${t}" class="${(e ? e.type : 'Expense') === t ? 'on' : ''}">${t}</button>`).join('')}</div>
+    <div class="field" id="cBehWrap"><label style="display:block;font-size:12px;color:var(--muted);margin:0 0 6px 2px;font-weight:600;text-transform:uppercase;letter-spacing:.05em">Counts in the report as</label>
+      <div class="seg" id="cBeh" style="margin-bottom:0">${['Fixed','Variable','One-off'].map(b => `<button data-b="${b}" class="${(e ? e.behavior : 'Variable') === b ? 'on' : ''}">${b}</button>`).join('')}</div></div>
     <div class="field"><select class="input" id="cGroup"></select></div>
     <div class="field" id="cNewGroupWrap" hidden><input class="input" id="cNewGroup" placeholder="New group name"></div>
     <div class="actions" style="margin-bottom:0"><button class="primary" id="cSave">${e ? 'Save changes' : 'Add category'}</button>${e ? '<button class="secondary" id="cCancel">Cancel</button>' : ''}</div>
@@ -715,14 +842,18 @@ function renderCats(){
     $('cNewGroupWrap').hidden = $('cGroup').value !== '__new';
   };
   fillGroups();
+  const behVis = () => $('cBehWrap').hidden = $('cType').querySelector('.on').dataset.type !== 'Expense';
+  behVis();
+  $('cBeh').querySelectorAll('button').forEach(b => b.onclick = () => $('cBeh').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)));
   $('cGroup').onchange = () => $('cNewGroupWrap').hidden = $('cGroup').value !== '__new';
-  $('cType').querySelectorAll('button').forEach(b => b.onclick = () => { $('cType').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); fillGroups(); });
+  $('cType').querySelectorAll('button').forEach(b => b.onclick = () => { $('cType').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); fillGroups(); behVis(); });
   $('cSave').onclick = async () => {
     const group = $('cGroup').value === '__new' ? $('cNewGroup').value.trim() : $('cGroup').value;
     const type = $('cType').querySelector('.on').dataset.type;
     const name = $('cName').value.trim();
     if (!name) return toast('Type a category name', true);
-    S.data = await api('saveCategory', { oldName: e ? e.name : '', name, group, type }, S.month);
+    const behavior = $('cBeh').querySelector('.on').dataset.b;
+    S.data = await api('saveCategory', { oldName: e ? e.name : '', name, group, type, behavior }, S.month);
     toast(e ? 'Category updated' : 'Added ' + name); S.editCat = null; S.planDraft = null; render();
   };
   if (e) $('cCancel').onclick = () => { S.editCat = null; render(); };
@@ -919,6 +1050,7 @@ function toast(msg, err){
 function go(v){
   if (S.view === 'plan' && v !== 'plan' && S.planDirty && !confirmLeave()) return;
   S.view = v; window.scrollTo(0, 0); render();
+  if (v === 'report') loadReport();
 }
 function confirmLeave(){ S.planDraft = null; S.planDirty = false; toast('Unsaved plan changes discarded'); return true; }
 async function loadMonth(m){
@@ -953,6 +1085,7 @@ $('fDelete').onclick = async () => {
   S.data = await api('deleteTransaction', F.id, S.month); closeSheet(); render(); toast('Deleted');
 };
 
+S.rwin = pref('rwin') || '8w';
 api('getData', null).then(d => { S.data = d; S.month = d.month; render(); });
 </script>
 </body>
