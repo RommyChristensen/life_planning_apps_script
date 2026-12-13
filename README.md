@@ -82,3 +82,17 @@ Open **Report** from the card on Home.
 | Salary day | 28 |
 
 Type the balance you see in BCA with **Update balance**. The forecast starts from it, plus cash moves you log afterwards (income in; spending, savings, card payments and pocket top-ups out; pocket withdrawals in; card purchases don't move cash until the bill is paid). From there it subtracts the card bills due before salary, the unpaid *Fixed* lines of this month's budget (untick any you know fall after salary; planned savings are listed but off by default), and everyday spending for the days left at your average. *Busy case* adds a heavier-than-usual stretch. With only a few weeks of history this is a rough guide, and the screen says so.
+
+## Comic game mode: XP, streaks, missions and badges
+
+The whole app has a comic-book look and a small game on top. Nothing new is needed in the sheet: the game is worked out from your Transactions, Budget, Pockets and Credit Card tabs every time the app loads, so it can't be faked.
+
+- **Home**: your level and XP bar, the day streak, and this month's budget as a "boss" (its health is the budget left). Today's missions sit under it. **Plan** and **Categories** are in the Toolbox at the bottom of Home.
+- **Quests**: the 7-day streak calendar, a "nothing spent today" check-in (keeps the streak alive without a made-up transaction), the weekly missions and how XP works.
+- **Badges**: 12 badges in three groups (Logging, Saving, Control). Locked ones show progress or a hint.
+- **XP**: +10 per day you log something (+5 if logged the same day), +5 for a check-in, +10 when everyday spending stays under that day's allowance, savings XP (capped per day), +100 when a month ends at or under budget, +50 per card bill paid in full, plus weekly mission bonuses. Spending never earns XP and nothing takes XP away. Level n to n+1 costs 200 + 100 x (n - 1) XP.
+- **Everyday allowance**: the month's planned Variable expenses divided by the days in the month (see Behavior in Categories).
+- **Pop-ups, sound and buzz**: new badges and level-ups show a full-screen pop-up once. Saving plays a stamp animation and a short sound. The Toolbox has a Sound switch (it also turns off the phone buzz). Android phones can vibrate; iPhone Safari blocks it. With "reduce motion" on in the phone, animations stay still.
+- **What is stored**: only three small things, in the script's Script properties (not in the sheet): check-in days, the days a BCA balance was matched or saved, and which badges have already popped up. Delete the `game_v1` property to reset the pop-ups.
+
+Imported rows that carry a BCA reference (column K) don't count as logging, so importing emails can't farm the streak.

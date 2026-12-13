@@ -87,11 +87,14 @@ function getData(month) {
 
   const today = Utilities.formatDate(new Date(), tz_(), 'yyyy-MM-dd');
   const set = cardSettings_();
+  const card = set ? cardForClient_(set, computeCard_(set, txRows, today)) : null;
+  const pockets = pocketsData_(categories, txRows), forecast = forecastSummary_(categories, txRows, today);
   return {
-    card: set ? cardForClient_(set, computeCard_(set, txRows, today)) : null,
+    card: card,
     limit: limitFor_(month, categories, txRows, budget),
-    pockets: pocketsData_(categories, txRows),
-    forecast: forecastSummary_(categories, txRows, today),
+    pockets: pockets,
+    forecast: forecast,
+    game: gameSummary_(categories, txRows, today, card, pockets, forecast),
     month: month,
     today: today,
     months: Array.from(months).sort(),
@@ -490,6 +493,7 @@ function matchPocketBalance(name, actual, month) {
         POCKET_ADJ, diff, 'Match BCA balance', new Date(), '', '', name, '']]);
     }
     refreshPockets_();
+    gameEvent_('matches');
     return getData(month);
   });
 }
@@ -808,6 +812,7 @@ function saveBalance(amount, windowKey) {
     if (!r1 || !r2) throw new Error('The Forecast tab needs the rows "Main account balance" and "Balance as of".');
     set.sheet.getRange(r1, 2).setValue(a);
     set.sheet.getRange(r2, 2).setValue(new Date());
+    gameEvent_('matches');
     return getReport(windowKey);
   });
 }
@@ -822,6 +827,230 @@ function saveSalaryDay(day, windowKey) {
     if (!r) throw new Error('The Forecast tab needs a "Salary day" row.');
     set.sheet.getRange(r, 2).setValue(d);
     return getReport(windowKey);
+  });
+}
+
+/* ------------------------------ Game: XP, streak, missions, badges ------------------------------ */
+/* Everything is worked out from the Transactions, Budget and Pockets tabs, so it cannot be faked by
+ * editing a counter. The only things stored (in Script properties, not the sheet) are the "nothing spent"
+ * check-in days, the days a BCA balance was matched, and which badges have already been shown. */
+
+const GAME_KEY = 'game_v1';
+const XP = { logDay: 10, checkIn: 5, sameDay: 5, underDay: 10, saveDay: 20, saveStep: 10, saveStepAmt: 250000, saveCap: 40,
+  boss: 100, bill: 50 };
+const WEEK_MISSIONS = [
+  { id: 'log', title: 'Log 5 days this week', goal: 5, xp: 30 },
+  { id: 'under', title: 'Stay under your daily allowance 4 times', goal: 4, xp: 40 },
+  { id: 'save', title: 'Put Rp 500.000 into savings', goal: 500000, xp: 60, unit: 'rp' },
+  { id: 'match', title: 'Match your BCA balance in the app', goal: 1, xp: 25 }
+];
+const LEVEL_NAMES = [[10, 'Money Master'], [7, 'Cash Captain'], [5, 'Budget Ranger'], [3, 'Penny Pincher'], [1, 'Rookie']];
+const levelCost_ = n => 200 + 100 * (n - 1);
+
+const BADGE_DEFS = [
+  { id: 'first_blood', group: 'Logging', name: 'First Blood', desc: '1st transaction', hint: 'Log any transaction', goal: 1 },
+  { id: 'hot_streak', group: 'Logging', name: 'Hot Streak', desc: '7 days in a row', hint: 'Log or check in 7 days running', goal: 7 },
+  { id: 'unstoppable', group: 'Logging', name: 'Unstoppable', desc: '30-day streak', hint: 'Keep the streak alive for 30 days', goal: 30 },
+  { id: 'century', group: 'Logging', name: 'Century', desc: '100 transactions', hint: 'Log 100 transactions', goal: 100 },
+  { id: 'first_stash', group: 'Saving', name: 'First Stash', desc: '1st saving', hint: 'Log a saving', goal: 1 },
+  { id: 'big_saver', group: 'Saving', name: 'Big Saver', desc: 'Save Rp 5 juta', hint: 'Save Rp 5.000.000 in total', goal: 5000000, unit: 'rp' },
+  { id: 'pocket_hero', group: 'Saving', name: 'Pocket Hero', desc: 'All pockets funded', hint: 'Every active pocket above Rp 0', goal: 1 },
+  { id: 'boss_slayer', group: 'Control', name: 'Boss Slayer', desc: 'Month under budget', hint: 'Finish a month with spending at or under the plan', goal: 1 },
+  { id: 'bullseye', group: 'Control', name: 'Bullseye', desc: 'Balance matched', hint: 'Match a BCA balance or save your balance', goal: 1 },
+  { id: 'card_tamer', group: 'Control', name: 'Card Tamer', desc: 'Pay 3 card bills in full', hint: 'Pay card bills until they show Paid', goal: 3 },
+  { id: 'payday_safe', group: 'Control', name: 'Payday Safe', desc: 'Reach salary day safe', hint: 'See "Should last until salary" on the Report', goal: 1 },
+  { id: 'clean_sweep', group: 'Control', name: 'Clean Sweep', desc: 'No-spend week', hint: '7 days in a row with no everyday spending', goal: 7 }
+];
+
+function gameStore_() {
+  try { return JSON.parse(PropertiesService.getScriptProperties().getProperty(GAME_KEY) || '{}') || {}; } catch (e) { return {}; }
+}
+function gameSave_(g) { PropertiesService.getScriptProperties().setProperty(GAME_KEY, JSON.stringify(g)); }
+
+/** Remember that something happened today ('matches' = a BCA balance was matched or saved). */
+function gameEvent_(kind) {
+  try {
+    const g = gameStore_(), today = Utilities.formatDate(new Date(), tz_(), 'yyyy-MM-dd'), a = g[kind] || [];
+    if (a.indexOf(today) < 0) { a.push(today); g[kind] = a.slice(-150); gameSave_(g); }
+  } catch (e) { /* the game never blocks real work */ }
+}
+
+const isVariable_ = c => !!c && c.type === 'Expense' && c.behavior === 'Variable' && c.name !== LEGACY_CARD_DEBT;
+const weekStart_ = d => addDays_(d, -((weekday_(d) + 6) % 7));
+
+/** What each day holds: hand-logged rows, everyday spending, savings. Rows imported with a reference don't count as logging. */
+function gameScan_(cats, txRows, today) {
+  const info = {};
+  cats.forEach(c => (info[c.name] = c));
+  const days = {}, monthExp = {};
+  let count = 0, saved = 0, savedRows = 0;
+  txRows.forEach(r => {
+    if (!r[0]) return;
+    const date = dateKey_(r[1]);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || date > today) return;
+    const name = String(r[3]), c = info[name], type = c ? c.type : 'Expense', amt = num_(r[4]);
+    const d = days[date] || (days[date] = { n: 0, variable: 0, saving: 0, same: false });
+    if (type !== 'Transfer') count++;
+    if (type !== 'Transfer' && !String(r[10] || '').trim()) {
+      d.n++;
+      if (dateKey_(r[6]) === date) d.same = true;
+    }
+    if (isVariable_(c || { type: 'Expense', behavior: 'Variable', name: name })) d.variable += amt;
+    if (type === 'Saving') { d.saving += amt; saved += amt; savedRows++; }
+    if (type === 'Expense' && name !== LEGACY_CARD_DEBT) monthExp[date.slice(0, 7)] = (monthExp[date.slice(0, 7)] || 0) + amt;
+  });
+  const plan = {};
+  rows_(TAB.BUD, 3).forEach(r => {
+    const m = monthKey_(r[0]), c = info[String(r[1])];
+    if (!m || !c || c.type !== 'Expense') return;
+    const p = plan[m] || (plan[m] = { expense: 0, variable: 0 });
+    p.expense += num_(r[2]);
+    if (isVariable_(c)) p.variable += num_(r[2]);
+  });
+  return { days: days, monthExp: monthExp, plan: plan, count: count, saved: saved, savedRows: savedRows };
+}
+
+/** Planned everyday money per day for the month a date falls in, or 0 when there's no plan. */
+function allowanceFor_(scan, date) {
+  const m = date.slice(0, 7), p = scan.plan[m], parts = m.split('-').map(Number);
+  return p && p.variable > 0 ? Math.round(p.variable / new Date(Date.UTC(parts[0], parts[1], 0)).getUTCDate()) : 0;
+}
+
+function computeGame_(cats, txRows, today, ctx) {
+  ctx = ctx || {};
+  const store = ctx.store || {}, scan = gameScan_(cats, txRows, today), days = scan.days;
+  const active = {};
+  Object.keys(days).forEach(d => { if (days[d].n > 0) active[d] = 'log'; });
+  (store.checkin || []).forEach(d => { if (d <= today && !active[d]) active[d] = 'rest'; });
+  const dates = Object.keys(active).sort();
+
+  // Streaks: consecutive active days. It stays alive through today if yesterday was active.
+  let best = 0, run = 0, prev = null, sweepBest = 0, sweep = 0;
+  dates.forEach(d => {
+    const next = !!prev && addDays_(prev, 1) === d, quiet = !(days[d] && days[d].variable > 0);
+    run = next ? run + 1 : 1; best = Math.max(best, run);
+    sweep = quiet ? (next ? sweep + 1 : 1) : 0;
+    sweepBest = Math.max(sweepBest, sweep);
+    prev = d;
+  });
+  let cur = 0, at = active[today] ? today : addDays_(today, -1);
+  while (active[at]) { cur++; at = addDays_(at, -1); }
+
+  // XP from days
+  let xp = 0;
+  const under = {};
+  dates.forEach(d => {
+    const day = days[d];
+    xp += active[d] === 'log' ? XP.logDay : XP.checkIn;
+    if (day && day.same) xp += XP.sameDay;
+    const al = allowanceFor_(scan, d);
+    if (al > 0 && (day ? day.variable : 0) <= al) { xp += XP.underDay; under[d] = true; }
+    if (day && day.saving > 0) xp += XP.saveDay + Math.min(XP.saveCap, Math.floor(day.saving / XP.saveStepAmt) * XP.saveStep);
+  });
+
+  // Weekly missions, for every week since the first active day.
+  const matches = store.matches || [];
+  const weekOf = ws => {
+    const we = addDays_(ws, 6), inWeek = d => d >= ws && d <= we;
+    const logged = dates.filter(inWeek).length, unders = Object.keys(under).filter(inWeek).length;
+    const saved = Object.keys(days).filter(inWeek).reduce((s, d) => s + days[d].saving, 0);
+    const matched = matches.some(inWeek) ? 1 : 0, cur = { log: logged, under: unders, save: saved, match: matched };
+    return { start: ws, end: we, missions: WEEK_MISSIONS.map(m => ({ id: m.id, title: m.title, goal: m.goal, xp: m.xp, unit: m.unit || '',
+      cur: Math.min(cur[m.id], m.goal), done: cur[m.id] >= m.goal })) };
+  };
+  const thisWeek = weekOf(weekStart_(today));
+  if (dates.length) for (let ws = weekStart_(dates[0]); ws <= thisWeek.start; ws = addDays_(ws, 7)) {
+    weekOf(ws).missions.forEach(m => { if (m.done) xp += m.xp; });
+  }
+
+  // Monthly boss: a finished month with spending at or under the plan.
+  const thisMonth = today.slice(0, 7);
+  let wins = 0;
+  Object.keys(scan.plan).forEach(m => {
+    if (m < thisMonth && scan.plan[m].expense > 0 && scan.monthExp[m] !== undefined && scan.monthExp[m] <= scan.plan[m].expense) wins++;
+  });
+  xp += wins * XP.boss;
+  const paidBills = ctx.card ? ctx.card.bills.filter(b => b.status === 'Paid').length : 0;
+  xp += paidBills * XP.bill;
+
+  // Level
+  let lvl = 1, left = xp;
+  while (left >= levelCost_(lvl)) { left -= levelCost_(lvl); lvl++; }
+  const level = { n: lvl, name: LEVEL_NAMES.find(l => lvl >= l[0])[1], into: left, need: levelCost_(lvl) };
+
+  // Badges
+  const P = ctx.pockets, act = P ? P.list.filter(p => p.active) : [];
+  const f = ctx.forecast;
+  const curs = {
+    first_blood: Math.min(scan.count, 1), hot_streak: best, unstoppable: best, century: scan.count,
+    first_stash: Math.min(scan.savedRows, 1), big_saver: scan.saved,
+    pocket_hero: act.length && act.every(p => p.balance > 0) ? 1 : 0,
+    boss_slayer: wins, bullseye: matches.length ? 1 : 0, card_tamer: paidBills,
+    payday_safe: f && f.ready && f.verdict === 'safe' ? 1 : 0, clean_sweep: sweepBest
+  };
+  const earned = store.earned || {};
+  const badges = BADGE_DEFS.map(b => {
+    const done = curs[b.id] >= b.goal || earned[b.id] !== undefined;
+    return { id: b.id, group: b.group, name: b.name, desc: b.desc, hint: b.hint, unit: b.unit || '', goal: b.goal,
+      cur: done ? b.goal : Math.min(curs[b.id], b.goal), done: done, on: earned[b.id] || '' };
+  });
+
+  // Week calendar and today's missions
+  const spentToday = days[today] ? days[today].variable : 0, al = allowanceFor_(scan, today), ws = weekStart_(today);
+  const cal = [0, 1, 2, 3, 4, 5, 6].map(i => {
+    const d = addDays_(ws, i), day = days[d];
+    const state = d > today ? 'future' : active[d] ? (day && day.variable > 0 ? 'log' : 'rest') : d === today ? 'today' : 'miss';
+    return { d: d, state: state };
+  });
+  return {
+    xp: xp, level: level, wins: wins,
+    streak: { cur: cur, best: best, loggedToday: !!active[today], week: cal },
+    today: { allowance: al, spent: spentToday, logged: !!active[today], under: al > 0 && spentToday <= al,
+      missions: [
+        { id: 'log', title: "Log today's spending", done: !!active[today], xp: XP.logDay },
+        { id: 'under', title: al ? 'Everyday spending under ' + Math.round(al / 1000) + 'k' : 'Everyday spending under your allowance', done: !!active[today] && al > 0 && spentToday <= al,
+          cur: spentToday, goal: al, over: al > 0 && spentToday > al, xp: XP.underDay }
+      ] },
+    week: thisWeek,
+    badges: badges, earned: badges.filter(b => b.done).length
+  };
+}
+
+/** Adds what is new since the player last looked (fresh badges, a level up), and remembers it. */
+function gameSummary_(cats, txRows, today, card, pockets, forecast) {
+  try {
+    const store = gameStore_();
+    const g = computeGame_(cats, txRows, today, { store: store, card: card, pockets: pockets, forecast: forecast });
+    const doneIds = g.badges.filter(b => b.done).map(b => b.id);
+    let dirty = false;
+    if (!store.seen) { store.seen = doneIds.slice(); store.earned = store.earned || {}; doneIds.forEach(id => (store.earned[id] = store.earned[id] || '')); store.lvl = g.level.n; dirty = true; }
+    store.earned = store.earned || {};
+    doneIds.forEach(id => { if (store.earned[id] === undefined) { store.earned[id] = today; dirty = true; } });
+    g.badges.forEach(b => { b.on = store.earned[b.id] || ''; });
+    g.fresh = doneIds.filter(id => store.seen.indexOf(id) < 0);
+    g.levelUp = g.level.n > (store.lvl || 1) ? g.level.n : 0;
+    if (dirty) gameSave_(store);
+    return g;
+  } catch (e) { return null; }
+}
+
+/** The player has seen these badges and this level pop up. */
+function ackGame(ids, level) {
+  const g = gameStore_();
+  g.seen = (g.seen || []).concat((ids || []).filter(id => (g.seen || []).indexOf(id) < 0));
+  if (level && level > (g.lvl || 1)) g.lvl = level;
+  gameSave_(g);
+  return true;
+}
+
+/** "Nothing spent today": keeps the streak alive without adding a made-up transaction. */
+function checkIn(month) {
+  return withLock_(() => {
+    const today = Utilities.formatDate(new Date(), tz_(), 'yyyy-MM-dd'), cats = getCategories_(), rowsAll = rows_(TAB.TX, TX_COLS);
+    const day = gameScan_(cats, rowsAll, today).days[today];
+    if (day && day.variable > 0) throw new Error('You already logged everyday spending today.');
+    gameEvent_('checkin');
+    return getData(month);
   });
 }
 
