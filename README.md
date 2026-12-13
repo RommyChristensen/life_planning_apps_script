@@ -32,8 +32,16 @@ After you change the code: **Deploy → Manage deployments → ✏️ Edit → V
 | Tab | What it holds |
 |---|---|
 | Monthly View | Pick a month in B1 to see Planned vs Actual for every category. Rows over budget turn red. |
-| Transactions | One row for each expense, income or saving you log in the app |
+| Transactions | One row for each expense, income, saving or card payment you log in the app. **Account** is `Card` for credit card purchases, blank for BCA. |
 | Budget | One row for each month and category: `2026-11`, `Groceries`, `1.800.000` |
-| Categories | Group, name, type (Income / Saving / Expense), sort order, and on/off |
+| Categories | Group, name, type (Income / Saving / Expense / Transfer), sort order, and on/off. Transfer is never counted as income, saving or spending. |
+| Credit Card | Card settings in A1:B8 (you fill these in). Below them, the script writes what you owe, the available limit, and every bill with its status. Use **My Budget → Refresh credit card** after editing the tab by hand. |
 
 You can also edit these tabs directly. Keep the Month cells as text in `yyyy-MM` format, and keep each category name exactly as it appears in **Categories**.
+
+## Credit card
+- **A card purchase** is logged like any expense, with **Paid with: Card**. It counts as spending on the day you buy, in its own category, and uses up the available limit.
+- **Paying the bill** from BCA goes under **Card bill** (category *Credit Card Payment*, type Transfer). It isn't spending, so nothing is counted twice. It frees up the limit and pays the oldest unpaid statement first, so a bill paid in several parts works.
+- **Which statement a purchase lands on:** purchases up to and including the statement day go on that statement. Later purchases go on the next one. Each statement is due on the due day.
+- **Only purchases and payments from *Tracking starts* on count.** Whatever you owed that day goes in *Balance owed at start*. If you know how much of it is on a statement already, put that in *Of which already billed*; the rest lands on the next statement.
+- The old *Credit Card Debt* category is kept, still counted as spending, for history from before tracking started. It's switched off, so it can't be picked for new entries.
