@@ -73,6 +73,27 @@ main{padding:0 16px 110px;max-width:640px;margin:0 auto}
 .tx .l1 .amt.inc{color:var(--accent)} .tx .l1 .amt.sav{color:var(--save)}
 .tag{display:inline-block;font-size:11px;padding:1px 7px;border-radius:99px;background:var(--line);color:var(--muted)}
 .tag.Income{background:var(--accent-soft);color:var(--accent)} .tag.Saving{background:var(--save-soft);color:var(--save)}
+.tag.Card,.tag.Transfer{background:var(--warn-soft);color:var(--warn)}
+
+/* Credit card */
+.cc{display:block;width:100%;text-align:left;border:0;color:inherit}
+.cc .top2{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+.cc .label{color:var(--muted);font-size:13px}
+.cc .v{font-size:22px;font-weight:700;margin:2px 0 8px}
+.cc .sub{color:var(--muted);font-size:13px;display:flex;justify-content:space-between;gap:8px;margin-top:8px;flex-wrap:wrap}
+.cc .due{margin-top:10px;border-radius:12px;padding:9px 12px;font-size:14px;background:var(--accent-soft);color:var(--accent)}
+.cc .due.warn{background:var(--warn-soft);color:var(--warn)} .cc .due.bad{background:var(--bad-soft);color:var(--bad)}
+.st{font-size:11px;padding:1px 8px;border-radius:99px;font-weight:600;white-space:nowrap}
+.st.Paid{background:var(--accent-soft);color:var(--accent)} .st.Running{background:var(--line);color:var(--muted)}
+.st.Unpaid,.st.Partly{background:var(--warn-soft);color:var(--warn)} .st.Overdue{background:var(--bad-soft);color:var(--bad)}
+.bill .sum{display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px;font-size:13px;margin-top:10px}
+.bill .sum .k{color:var(--muted);font-size:11px}
+.bill .lines{margin-top:10px;border-top:1px solid var(--line)}
+.bill .ln{display:flex;justify-content:space-between;gap:10px;padding:8px 0;border-top:1px solid var(--line);font-size:14px}
+.bill .ln:first-child{border-top:0}
+.bill .ln small{display:block;color:var(--muted);font-size:12px}
+.bill .ln .pay{color:var(--accent)}
+.backb{background:none;border:0;color:var(--accent);padding:6px 0 10px;font-size:15px}
 
 /* Bottom nav */
 nav.tabs{position:fixed;left:0;right:0;bottom:0;z-index:6;display:grid;grid-template-columns:repeat(5,1fr);align-items:center;
@@ -88,7 +109,7 @@ nav.tabs .add svg{width:28px;height:28px}
 .sheet{position:fixed;inset:0;z-index:10;background:var(--bg);overflow:auto;padding:0 16px calc(24px + env(safe-area-inset-bottom))}
 .sheet .top{padding:12px 0}
 .closeb{background:none;border:0;color:var(--muted);font-size:15px;padding:8px 0}
-.seg{display:grid;grid-template-columns:repeat(3,1fr);background:var(--line);padding:3px;border-radius:12px;margin-bottom:14px}
+.seg{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;background:var(--line);padding:3px;border-radius:12px;margin-bottom:14px}
 .seg button{border:0;background:none;padding:8px;border-radius:9px;font-weight:550;color:var(--muted)}
 .seg button.on{background:var(--card);color:var(--ink);box-shadow:var(--shadow)}
 .amount-wrap{display:flex;align-items:baseline;gap:6px;border-bottom:2px solid var(--line);padding:6px 2px 8px;margin-bottom:6px}
@@ -169,6 +190,7 @@ nav.tabs .add svg{width:28px;height:28px}
   <section id="v-history" hidden></section>
   <section id="v-plan" hidden></section>
   <section id="v-cats" hidden></section>
+  <section id="v-card" hidden></section>
 </main>
 
 <nav class="tabs">
@@ -190,6 +212,7 @@ nav.tabs .add svg{width:28px;height:28px}
     <button data-type="Expense" class="on">Expense</button>
     <button data-type="Income">Income</button>
     <button data-type="Saving">Saving</button>
+    <button data-type="Transfer" id="fTypeCard" hidden>Card bill</button>
   </div>
   <div class="amount-wrap"><span>Rp</span><input id="fAmount" inputmode="numeric" autocomplete="off" placeholder="0"></div>
   <div class="quick" id="quickAmt">
@@ -199,7 +222,14 @@ nav.tabs .add svg{width:28px;height:28px}
     <button class="chip" data-v="50000">50rb</button>
     <button class="chip" data-v="100000">100rb</button>
   </div>
-  <div class="field">
+  <div class="field" id="fAcctWrap" hidden>
+    <label>Paid with</label>
+    <div class="seg" id="fAcct" style="margin-bottom:0">
+      <button data-acct="" class="on">BCA</button>
+      <button data-acct="Card" id="fAcctCard">Card</button>
+    </div>
+  </div>
+  <div class="field" id="fCatWrap">
     <label>Category</label>
     <input class="input" id="fSearch" placeholder="Search category…" autocomplete="off">
     <div class="catbox" id="fCats"></div>
@@ -227,7 +257,7 @@ nav.tabs .add svg{width:28px;height:28px}
 <script>
 /* ================= State & API ================= */
 const S = { month:null, view:'home', data:null, showAll:false, planDraft:null, planDirty:false, histFilter:'', editCat:null };
-const F = { id:null, type:'Expense', category:null, armedOver:false };
+const F = { id:null, type:'Expense', category:null, account:'', armedOver:false };
 let busy = 0;
 
 function api(fn, ...args){
@@ -270,8 +300,9 @@ function spentBy(){
 }
 function totals(){
   const cm = catMap(), sp = spentBy(), b = S.data.budget, out = { Income:{p:0,a:0}, Saving:{p:0,a:0}, Expense:{p:0,a:0} };
-  Object.keys(b).forEach(k => { const t = (cm[k] || {type:'Expense'}).type; out[t].p += b[k]; });
-  Object.keys(sp).forEach(k => { const t = (cm[k] || {type:'Expense'}).type; out[t].a += sp[k]; });
+  // Transfer (card bill payments) is never income, saving or spending.
+  Object.keys(b).forEach(k => { const t = (cm[k] || {type:'Expense'}).type; if (out[t]) out[t].p += b[k]; });
+  Object.keys(sp).forEach(k => { const t = (cm[k] || {type:'Expense'}).type; if (out[t]) out[t].a += sp[k]; });
   return out;
 }
 function barClass(pct, type){
@@ -284,11 +315,12 @@ function barClass(pct, type){
 function render(){
   if (!S.data) return;
   $('monthLabel').textContent = monthName(S.month);
-  $('viewLabel').textContent = { home:'Overview', history:'Transactions', plan:'Plan budget', cats:'Categories' }[S.view];
-  ['home','history','plan','cats'].forEach(v => $('v-' + v).hidden = v !== S.view);
+  $('viewLabel').textContent = { home:'Overview', history:'Transactions', plan:'Plan budget', cats:'Categories', card:'Credit card' }[S.view];
+  ['home','history','plan','cats','card'].forEach(v => $('v-' + v).hidden = v !== S.view);
   document.querySelectorAll('nav.tabs [data-view]').forEach(b => b.classList.toggle('on', b.dataset.view === S.view));
-  $('prevM').style.visibility = $('nextM').style.visibility = S.view === 'cats' ? 'hidden' : 'visible';
-  ({ home:renderHome, history:renderHistory, plan:renderPlan, cats:renderCats })[S.view]();
+  $('prevM').style.visibility = $('nextM').style.visibility = (S.view === 'cats' || S.view === 'card') ? 'hidden' : 'visible';
+  if (S.view === 'card' && !S.data.card) S.view = 'home';
+  ({ home:renderHome, history:renderHistory, plan:renderPlan, cats:renderCats, card:renderCard })[S.view]();
 }
 
 function renderHome(){
@@ -309,11 +341,11 @@ function renderHome(){
   <div class="minis">
     ${mini('Income received', T.Income, '')}
     ${mini('Saved', T.Saving, 'save')}
-  </div>`;
+  </div>${cardWidget()}`;
 
   // Expenses first (what you check most), then savings, then income.
   const rank = { Expense:0, Saving:1, Income:2 };
-  const shown = S.data.categories.filter(c => S.showAll ? c.active : (b[c.name] || sp[c.name]))
+  const shown = S.data.categories.filter(c => c.type !== 'Transfer' && (S.showAll ? c.active : (b[c.name] || sp[c.name])))
     .map((c, i) => [c, i]).sort((x, y) => rank[x[0].type] - rank[y[0].type] || x[1] - y[1]).map(x => x[0]);
   const groups = groupCats(shown);
   // categories with activity that were deleted from the Categories tab
@@ -343,7 +375,78 @@ function renderHome(){
   $('v-home').innerHTML = h;
   $('toggleAll').onclick = () => { S.showAll = !S.showAll; render(); };
   $('v-home').querySelectorAll('.row[data-cat]').forEach(el => el.onclick = () => openSheet({ category: el.dataset.cat }));
+  if ($('ccOpen')) $('ccOpen').onclick = () => go('card');
 }
+/* ================= Credit card ================= */
+const STATUS = { Paid:'Paid', Running:'This cycle', Unpaid:'Unpaid', 'Partly paid':'Partly paid', Overdue:'Overdue' };
+const dmy = d => new Date(d + 'T12:00').toLocaleDateString('en-GB', { day:'numeric', month:'short' });
+/** The bill to pay next: the oldest closed statement with something left, else the running one. */
+function nextBill(c){
+  const open = c.bills.filter(b => b.left > 0).sort((a, b) => a.statement.localeCompare(b.statement));
+  return open.find(b => b.status !== 'Running') || null;
+}
+function runningBill(c){ return c.bills.find(b => b.status === 'Running' || b.statement > S.data.today) || null; }
+function cardWidget(){
+  const c = S.data.card; if (!c) return '';
+  const used = c.limit ? Math.max(0, c.owed) / c.limit : 0;
+  const nb = nextBill(c), rb = runningBill(c);
+  let due = '';
+  if (nb) {
+    const days = Math.round((new Date(nb.due + 'T12:00') - new Date(S.data.today + 'T12:00')) / 864e5);
+    const cls = days < 0 ? 'bad' : days <= 5 ? 'warn' : '';
+    due = `<div class="due ${cls}">${days < 0 ? `Overdue since ${dmy(nb.due)}` : `Bill due ${dmy(nb.due)}${days === 0 ? ' (today)' : days === 1 ? ' (tomorrow)' : ` (in ${days} days)`}`}: <b>${rp(nb.left)}</b> left to pay</div>`;
+  } else if (rb) {
+    due = `<div class="due">No unpaid bill. Next statement ${dmy(rb.statement)}.</div>`;
+  }
+  return `<button class="card cc" id="ccOpen">
+    <div class="top2"><span class="label">${esc(c.name)} · available</span><span class="label">›</span></div>
+    <div class="v num ${c.available < 0 ? 'over' : ''}">${rp(c.available)}</div>
+    <div class="bar"><i class="${used > 1 ? 'bad' : used >= .85 ? 'warn' : ''}" style="width:${Math.min(100, used*100)}%"></i></div>
+    <div class="sub num"><span>Owed ${rp(Math.max(0, c.owed))} of ${rp(c.limit)}</span>${rb && rb.purchases ? `<span>This cycle ${rp(rb.purchases)}</span>` : ''}</div>
+    ${due}</button>`;
+}
+function renderCard(){
+  const c = S.data.card;
+  let h = `<button class="backb" onclick="go('home')">‹ Back</button>` + cardWidget().replace('id="ccOpen"', '').replace('<span class="label">›</span>', '');
+  if (c.credit > 0) h += `<div class="card" style="color:var(--accent)">You've paid ${rp(c.credit)} more than you owe. It will cover your next purchases.</div>`;
+  h += `<div class="ghead"><span>Bills</span><span>Statement on the ${c.stmtDay}${['th','st','nd','rd'][(c.stmtDay%10<4 && Math.floor(c.stmtDay/10)!==1) ? c.stmtDay%10 : 0]}, due the ${c.dueDay}${['th','st','nd','rd'][(c.dueDay%10<4 && Math.floor(c.dueDay/10)!==1) ? c.dueDay%10 : 0]}</span></div>`;
+  if (!c.bills.length) h += `<div class="card empty">No card purchases since ${dmy(c.start)}.</div>`;
+  c.bills.forEach(b => {
+    const open = S.openBill === b.statement || (S.openBill === undefined && b.status !== 'Paid');
+    h += `<div class="card bill">
+      <button class="cc" data-bill="${b.statement}" style="background:none;padding:0">
+        <div class="top2"><b>${b.status === 'Running' ? 'Current cycle' : 'Statement ' + dmy(b.statement)}</b><span class="st ${b.status.split(' ')[0]}">${STATUS[b.status]}</span></div>
+        <div style="color:var(--muted);font-size:13px;margin-top:2px">Purchases ${dmy(b.from)} – ${dmy(b.statement)} · due ${dmy(b.due)}</div>
+        <div class="sum num"><div><div class="k">Bill</div>${rp(b.total)}</div><div><div class="k">Paid</div>${rp(b.paid)}</div><div><div class="k">Left</div><b>${rp(Math.max(0, b.left))}</b></div></div>
+      </button>`;
+    if (open) {
+      h += `<div class="lines">`;
+      b.payments.forEach(p => h += `<div class="ln"><span>Payment ${dmy(p.date)}<small>${p.of !== p.amount ? `${rp(p.amount)} of a ${rp(p.of)} payment` : esc(p.note || '&nbsp;')}</small></span><span class="num pay">−${rp(p.amount)}</span></div>`);
+      if (b.opening) h += `<div class="ln"><span>Owed when tracking started<small>${dmy(c.start)}</small></span><span class="num">${rp(b.opening)}</span></div>`;
+      b.items.forEach(t => h += `<div class="ln" data-tx="${esc(t.id)}" style="cursor:pointer"><span>${esc(t.category)}<small>${dmy(t.date)}${t.note ? ' · ' + esc(t.note) : ''}</small></span><span class="num">${rp(t.amount)}</span></div>`);
+      if (!b.payments.length && !b.opening && !b.items.length) h += `<div class="ln"><span style="color:var(--muted)">Nothing yet</span></div>`;
+      h += `</div>`;
+    }
+    h += `</div>`;
+  });
+  const nb = nextBill(c);
+  h += `<div style="height:8px"></div><button class="primary" id="payCard">Record a card payment${nb ? ' · ' + rp(nb.left) : ''}</button>
+    <p style="color:var(--muted);font-size:12px;text-align:center;margin:12px 16px">Only counts card purchases and payments from ${dmy(c.start)} on. A payment pays the oldest bill first.</p>`;
+  $('v-card').innerHTML = h;
+  $('v-card').querySelectorAll('[data-bill]').forEach(el => el.onclick = () => { S.openBill = S.openBill === el.dataset.bill ? null : el.dataset.bill; render(); });
+  $('v-card').querySelectorAll('[data-tx]').forEach(el => el.onclick = async () => {
+    const id = el.dataset.tx, t = S.data.tx.find(x => x.id === id);
+    if (t) return openSheet(t);
+    // purchase from another month: open it from that month
+    const b = c.bills.find(x => x.items.some(i => i.id === id)), it = b.items.find(i => i.id === id);
+    openSheet(Object.assign({ account:'Card' }, it));
+  });
+  $('payCard').onclick = () => {
+    const pay = S.data.categories.find(x => x.type === 'Transfer');
+    openSheet({ category: pay ? pay.name : null, type:'Transfer', amount: nb ? nb.left : 0 });
+  };
+}
+
 function mini(label, t, cls){
   const pc = t.p ? t.a / t.p : 0;
   return `<div class="card mini"><div class="label">${label}</div><div class="v num">${rp(t.a)}</div>
@@ -366,15 +469,18 @@ function renderHistory(){
   txs.forEach((t, i) => {
     if (t.date !== last) {
       if (last) h += `</div>`;
-      const dayTotal = txs.filter(x => x.date === t.date && (cm[x.category]||{}).type !== 'Income' && (cm[x.category]||{}).type !== 'Saving').reduce((s, x) => s + x.amount, 0);
+      const dayTotal = txs.filter(x => x.date === t.date && ((cm[x.category]||{}).type || 'Expense') === 'Expense').reduce((s, x) => s + x.amount, 0);
       h += `<div class="ghead"><span>${prettyDate(t.date)}</span><span class="num">${dayTotal ? rp(dayTotal) : ''}</span></div><div class="list">`;
       last = t.date;
     }
     const type = (cm[t.category] || {}).type || 'Expense';
-    const sign = type === 'Income' ? '+' : type === 'Saving' ? '→ ' : '−';
+    const sign = type === 'Income' ? '+' : type === 'Saving' || type === 'Transfer' ? '→ ' : '−';
+    const tag = type === 'Transfer' ? `<span class="tag Transfer">Card bill</span>`
+      : t.account === 'Card' ? `<span class="tag Card">Card</span>`
+      : type !== 'Expense' ? `<span class="tag ${type}">${type}</span>` : '';
     h += `<button class="row tx" data-id="${esc(t.id)}"><div class="l1"><span class="name">${esc(t.category)}</span>
       <span class="amt num ${type==='Income'?'inc':type==='Saving'?'sav':''}">${sign}${rp(t.amount)}</span></div>
-      <div class="l2"><span>${t.note ? esc(t.note) : '&nbsp;'}</span>${type !== 'Expense' ? `<span class="tag ${type}">${type}</span>` : ''}</div></button>`;
+      <div class="l2"><span>${t.note ? esc(t.note) : '&nbsp;'}</span>${tag}</div></button>`;
     sum += t.amount;
   });
   if (last) h += `</div>`;
@@ -388,7 +494,7 @@ function renderHistory(){
 function renderPlan(){
   if (!S.planDraft) { S.planDraft = Object.assign({}, S.data.budget); S.planDirty = false; }
   const d = S.planDraft, sp = spentBy();
-  const cats = S.data.categories.filter(c => c.active || d[c.name]);
+  const cats = S.data.categories.filter(c => c.type !== 'Transfer' && (c.active || d[c.name]));
   const sum = t => cats.filter(c => c.type === t).reduce((s, c) => s + (d[c.name] || 0), 0);
   const inc = sum('Income'), sav = sum('Saving'), exp = sum('Expense'), un = inc - sav - exp;
   let h = `<div class="card"><div class="ptotals num">
@@ -435,7 +541,7 @@ function renderPlan(){
 }
 function updatePlanTotals(){
   // cheap re-render of the totals card only, so the focused input keeps focus
-  const d = S.planDraft, cats = S.data.categories.filter(c => c.active || d[c.name]);
+  const d = S.planDraft, cats = S.data.categories.filter(c => c.type !== 'Transfer' && (c.active || d[c.name]));
   const sum = t => cats.filter(c => c.type === t).reduce((s, c) => s + (d[c.name] || 0), 0);
   const inc = sum('Income'), sav = sum('Saving'), exp = sum('Expense'), un = inc - sav - exp;
   const vs = $('v-plan').querySelectorAll('.ptotals .v');
@@ -454,7 +560,7 @@ function renderCats(){
   let h = `<div class="card">
     <div style="font-weight:650;margin-bottom:10px">${e ? 'Edit category' : 'Add a category'}</div>
     <div class="field"><input class="input" id="cName" placeholder="Name, e.g. Coffee" value="${e ? esc(e.name) : ''}"></div>
-    <div class="seg" id="cType">${['Expense','Income','Saving'].map(t => `<button data-type="${t}" class="${(e ? e.type : 'Expense') === t ? 'on' : ''}">${t}</button>`).join('')}</div>
+    <div class="seg" id="cType">${['Expense','Income','Saving','Transfer'].map(t => `<button data-type="${t}" class="${(e ? e.type : 'Expense') === t ? 'on' : ''}">${t}</button>`).join('')}</div>
     <div class="field"><select class="input" id="cGroup"></select></div>
     <div class="field" id="cNewGroupWrap" hidden><input class="input" id="cNewGroup" placeholder="New group name"></div>
     <div class="actions" style="margin-bottom:0"><button class="primary" id="cSave">${e ? 'Save changes' : 'Add category'}</button>${e ? '<button class="secondary" id="cCancel">Cancel</button>' : ''}</div>
@@ -468,7 +574,7 @@ function renderCats(){
     });
     h += `</div>`;
   });
-  h += `<p style="color:var(--muted);font-size:13px;text-align:center;margin:16px">Switched-off categories are hidden from Add and Plan, but their history is kept.</p>`;
+  h += `<p style="color:var(--muted);font-size:13px;text-align:center;margin:16px">Switched-off categories are hidden from Add and Plan, but their history is kept.<br>Transfer categories (like card bill payments) are never counted as spending.</p>`;
   $('v-cats').innerHTML = h;
 
   // Group list follows the chosen type (Expense groups for Expense, etc.).
@@ -505,7 +611,8 @@ function openSheet(t){
   const cm = catMap();
   F.id = t.id || null;
   F.category = t.category || null;
-  F.type = F.category && cm[F.category] ? cm[F.category].type : 'Expense';
+  F.type = F.category && cm[F.category] ? cm[F.category].type : (t.type || 'Expense');
+  F.account = t.account === 'Card' ? 'Card' : (!F.id && S.lastAcct) || '';
   F.armedOver = false;
   $('sheetTitle').textContent = F.id ? 'Edit transaction' : 'New transaction';
   $('fAmount').value = t.amount ? nf.format(t.amount) : '';
@@ -518,10 +625,21 @@ function openSheet(t){
   $('sheet').hidden = false;
   document.body.style.overflow = 'hidden';
   renderTypeSeg(); renderCatPicker(); updateHint();
-  if (!F.id) setTimeout(() => $('fAmount').focus(), 60);
+  if (!F.id && !t.amount) setTimeout(() => $('fAmount').focus(), 60);
 }
 function closeSheet(){ $('sheet').hidden = true; document.body.style.overflow = ''; }
-function renderTypeSeg(){ $('fType').querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.type === F.type)); }
+function renderTypeSeg(){
+  const card = !!S.data.card;
+  $('fTypeCard').hidden = !card && F.type !== 'Transfer';
+  $('fType').querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.type === F.type));
+  $('fAcctWrap').hidden = !card || F.type !== 'Expense';
+  if (F.type !== 'Expense') F.account = '';
+  $('fAcct').querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.acct === F.account));
+  // A card bill payment has exactly one category, so pick it and hide the picker.
+  const tr = S.data.categories.filter(c => c.type === 'Transfer' && (c.active || c.name === F.category));
+  if (F.type === 'Transfer' && tr.length === 1) F.category = tr[0].name;
+  $('fCatWrap').querySelector('label').hidden = $('fSearch').hidden = F.type === 'Transfer' && tr.length === 1;
+}
 
 function renderCatPicker(){
   const q = $('fSearch').value.trim().toLowerCase();
@@ -543,8 +661,21 @@ function updateHint(){
   save.classList.remove('bad'); save.textContent = F.id ? 'Save changes' : 'Save';
   if (!F.category) { el.innerHTML = ''; return; }
   const amt = digits($('fAmount').value);
+  const c = S.data.card, date = $('fDate').value || '';
+  if (F.type === 'Transfer') {
+    if (!c) { el.innerHTML = `<div class="hint">Not counted as spending.</div>`; return; }
+    const nb = nextBill(c);
+    el.innerHTML = `<div class="hint">Not counted as spending. ${nb ? `Pays the ${dmy(nb.statement)} statement first (${rp(nb.left)} left).` : 'No unpaid bill right now.'}</div>`; return;
+  }
+  const cardNote = (() => {
+    if (!c || F.account !== 'Card' || F.type !== 'Expense') return '';
+    if (date && date < c.start) return `<div class="hint warn">Before ${dmy(c.start)}: already in the starting balance, so it won't use the limit again.</div>`;
+    const prev = F.id ? (S.data.tx.find(t => t.id === F.id && t.account === 'Card') || {}).amount || 0 : 0;
+    const avail = c.available + prev - amt;
+    return avail < 0 ? `<div class="hint bad">Over the card limit by ${rp(-avail)}.</div>` : `<div class="hint">Card available after this: ${rp(avail)}</div>`;
+  })();
   const txMonth = ($('fDate').value || '').slice(0, 7);
-  if (txMonth !== S.month) { el.innerHTML = `<div class="hint">This goes into ${esc(monthName(txMonth || S.month))}.</div>`; return; }
+  if (txMonth !== S.month) { el.innerHTML = `<div class="hint">This goes into ${esc(monthName(txMonth || S.month))}.</div>` + cardNote; return; }
   const p = S.data.budget[F.category] || 0;
   const prev = F.id ? (S.data.tx.find(t => t.id === F.id) || {}).amount || 0 : 0;
   const spent = (spentBy()[F.category] || 0) - prev;
@@ -561,6 +692,7 @@ function updateHint(){
   } else {
     el.innerHTML = `<div class="hint">${rp(after)} left in ${esc(F.category)} after this.</div>`;
   }
+  el.innerHTML += cardNote;
   if (amt && (after < 0 || !p) && F.armedOver) { save.classList.add('bad'); save.textContent = 'Over budget. Tap again to save'; }
 }
 
@@ -579,11 +711,13 @@ async function saveTx(){
   }
   $('fSave').disabled = true;
   try {
-    const data = await api('saveTransaction', { id:F.id, amount, category:F.category, date, note:$('fNote').value.trim() });
+    const data = await api('saveTransaction', { id:F.id, amount, category:F.category, date, note:$('fNote').value.trim(), account:F.account });
+    if (F.type === 'Expense' && !F.id) S.lastAcct = F.account;
     S.month = data.month; S.data = data; S.planDraft = null;
     closeSheet(); render();
     const left = (data.budget[F.category] || 0) - (spentBy()[F.category] || 0);
-    toast(F.type === 'Expense' ? `Saved · ${left >= 0 ? rp(left) + ' left in ' : 'over by ' + rp(-left) + ' in '}${F.category}` : 'Saved');
+    toast(F.type === 'Expense' ? `Saved · ${left >= 0 ? rp(left) + ' left in ' : 'over by ' + rp(-left) + ' in '}${F.category}`
+      : F.type === 'Transfer' && data.card ? `Payment saved · card available ${rp(data.card.available)}` : 'Saved');
   } finally { $('fSave').disabled = false; }
 }
 
@@ -610,6 +744,7 @@ $('prevM').onclick = () => loadMonth(addMonth(S.month, -1));
 $('nextM').onclick = () => loadMonth(addMonth(S.month, 1));
 $('closeSheet').onclick = closeSheet;
 $('fType').querySelectorAll('button').forEach(b => b.onclick = () => { F.type = b.dataset.type; F.category = null; F.armedOver = false; renderTypeSeg(); renderCatPicker(); updateHint(); });
+$('fAcct').querySelectorAll('button').forEach(b => b.onclick = () => { F.account = b.dataset.acct; renderTypeSeg(); updateHint(); });
 $('fAmount').oninput = () => { const v = digits($('fAmount').value); $('fAmount').value = v ? nf.format(v) : ''; F.armedOver = false; updateHint(); };
 $('quickAmt').querySelectorAll('button').forEach(b => b.onclick = () => {
   const cur = digits($('fAmount').value);
