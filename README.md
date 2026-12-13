@@ -32,7 +32,7 @@ After you change the code: **Deploy → Manage deployments → ✏️ Edit → V
 | Tab | What it holds |
 |---|---|
 | Monthly View | Pick a month in B1 to see Planned vs Actual for every category. Rows over budget turn red. |
-| Transactions | One row for each expense, income, saving or card payment you log in the app. **Account** is `Card` for credit card purchases, blank for BCA. |
+| Transactions | One row for each expense, income, saving or card payment you log in the app. **Account** is `Card` for credit card purchases, blank for BCA. **Limit month** (income rows only) is the month the income adds to, e.g. `2027-01`, or `none`. |
 | Budget | One row for each month and category: `2026-11`, `Groceries`, `1.800.000` |
 | Categories | Group, name, type (Income / Saving / Expense / Transfer), sort order, and on/off. Transfer is never counted as income, saving or spending. |
 | Credit Card | Card settings in A1:B8 (you fill these in). Below them, the script writes what you owe, the available limit, and every bill with its status. Use **My Budget → Refresh credit card** after editing the tab by hand. |
@@ -45,3 +45,9 @@ You can also edit these tabs directly. Keep the Month cells as text in `yyyy-MM`
 - **Which statement a purchase lands on:** purchases up to and including the statement day go on that statement. Later purchases go on the next one. Each statement is due on the due day.
 - **Only purchases and payments from *Tracking starts* on count.** Whatever you owed that day goes in *Balance owed at start*. If you know how much of it is on a statement already, put that in *Of which already billed*; the rest lands on the next statement.
 - The old *Credit Card Debt* category is kept, still counted as spending, for history from before tracking started. It's switched off, so it can't be picked for new entries.
+
+## Monthly spending limit
+- A month's limit is the income you entered as counting toward it. When you add income, choose **This month**, **Next month** or **Doesn't add** to limit (for refunds and transfers from savings). The choice is remembered, starting with Next month.
+- The Plan screen compares planned savings plus expenses with the limit. Going over shows a warning but never blocks saving. Home shows the limit and the planned total.
+- Income is still listed, and counted in Monthly View, on the day it was received. Only the limit follows the choice.
+- Income rows with no Limit month count toward the month they were received in. A month with no income counted, from before the first month that has any, uses the planned income in the Budget tab.
