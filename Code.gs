@@ -8,6 +8,16 @@
  *                  (Account is "Card" for credit card purchases, blank for the BCA account.
  *                   Limit month is only used on Income rows: the month whose spending limit the
  *                   income adds to (yyyy-MM), or "none". Blank on an income row = its own month.)
+ *   Pockets      : Pocket | Account (A/B) | Kind (Saving/Spending) | Categories (comma separated) |
+ *                  Opening balance | Starts on | Active | Balance now (written by this script)
+ *
+ * Pocket moves are Transactions rows with the pocket's name in column J and the BCA reference
+ * number in column K (so an email is never imported twice):
+ *   - money into a savings pocket: a Saving-type category (counts as savings toward the limit)
+ *   - money into a spending pocket: "Pocket Top-up" (Transfer, not counted)
+ *   - money out of any pocket to the main account: "Pocket Withdrawal" (Transfer, not income and
+ *     not spending; the spending itself is counted when it is paid from the main account)
+ *   - "Pocket Adjustment" (Transfer, signed amount): makes a balance match BCA (interest etc.)
  *   Credit Card  : settings in A:B (Card name, Limit, Statement day, Due day, Tracking starts,
  *                  Balance owed at start, Of which already billed); the summary and bill list
  *                  below them are rewritten by this script.
@@ -16,11 +26,12 @@
  * "Credit Card Payment") moves money without being spending, so it is left out of every total.
  */
 
-const TAB = { CAT: 'Categories', BUD: 'Budget', TX: 'Transactions', CARD: 'Credit Card' };
+const TAB = { CAT: 'Categories', BUD: 'Budget', TX: 'Transactions', CARD: 'Credit Card', POCKET: 'Pockets' };
 const TYPES = ['Income', 'Saving', 'Expense', 'Transfer'];
 const CARD_PAY = 'Credit Card Payment';
 const CARD_ACCT = 'Card';
-const TX_COLS = 9;
+const TX_COLS = 11;
+const POCKET_IN = 'Pocket Top-up', POCKET_OUT = 'Pocket Withdrawal', POCKET_ADJ = 'Pocket Adjustment';
 const LIMIT_NONE = 'none';
 
 function doGet() {
@@ -64,7 +75,8 @@ function getData(month) {
     if (i >= txRows.length - 150) useCount[cat] = (useCount[cat] || 0) + 1;
     if (m === month) {
       tx.push({ id: String(r[0]), date: date, category: cat, amount: num_(r[4]), note: String(r[5] || ''),
-        account: String(r[7] || '') === CARD_ACCT ? CARD_ACCT : '', limitMonth: limitMonthKey_(r[8]) });
+        account: String(r[7] || '') === CARD_ACCT ? CARD_ACCT : '', limitMonth: limitMonthKey_(r[8]),
+        pocket: String(r[9] || '').trim() });
     }
   });
   tx.sort((a, b) => b.date.localeCompare(a.date) || 0);
@@ -74,6 +86,7 @@ function getData(month) {
   return {
     card: set ? cardForClient_(set, computeCard_(set, txRows, today)) : null,
     limit: limitFor_(month, categories, txRows, budget),
+    pockets: pocketsData_(categories, txRows),
     month: month,
     today: today,
     months: Array.from(months).sort(),
@@ -102,11 +115,12 @@ function saveTransaction(t) {
     const s = sheet_(TAB.TX);
     ensureTxCols_(s);
     const month = c.date.slice(0, 7);
-    let rowIdx, created = new Date();
+    let rowIdx, created = new Date(), ref = '';
     if (c.id) {
       rowIdx = findRowById_(s, c.id);
       if (rowIdx < 0) throw new Error('That transaction no longer exists.');
       created = s.getRange(rowIdx, 7).getValue() || created;
+      ref = String(s.getRange(rowIdx, 11).getValue() || '');
     } else {
       c.id = Utilities.getUuid().slice(0, 8);
       rowIdx = s.getLastRow() + 1;
@@ -114,8 +128,10 @@ function saveTransaction(t) {
     s.getRange(rowIdx, 1).setNumberFormat('@');
     s.getRange(rowIdx, 3).setNumberFormat('@');
     s.getRange(rowIdx, 9).setNumberFormat('@');
-    s.getRange(rowIdx, 1, 1, TX_COLS).setValues([[c.id, parseDate_(c.date), month, c.category, c.amount, c.note, created, c.account, c.limitMonth]]);
+    s.getRange(rowIdx, 11).setNumberFormat('@');
+    s.getRange(rowIdx, 1, 1, TX_COLS).setValues([[c.id, parseDate_(c.date), month, c.category, c.amount, c.note, created, c.account, c.limitMonth, c.pocket, ref]]);
     refreshCard_();
+    refreshPockets_();
     return getData(month);
   });
 }
@@ -126,6 +142,7 @@ function deleteTransaction(id, month) {
     const rowIdx = findRowById_(s, String(id));
     if (rowIdx > 0) s.deleteRow(rowIdx);
     refreshCard_();
+    refreshPockets_();
     return getData(month);
   });
 }
@@ -371,6 +388,178 @@ function statementFor_(date, S) {
 function prevStatement_(st, S) { const p = st.split('-').map(Number); return ymd_(p[0], p[1] - 1, S); }
 function dueFor_(st, S, D) { const p = st.split('-').map(Number); return D > S ? ymd_(p[0], p[1], D) : ymd_(p[0], p[1] + 1, D); }
 
+/* ------------------------------ Pockets ------------------------------ */
+
+/** The Pockets tab as a list of definitions. Empty (feature off) if the tab is missing or has no pockets. */
+function pocketDefs_() {
+  const s = SpreadsheetApp.getActive().getSheetByName(TAB.POCKET);
+  if (!s || s.getLastRow() < 2) return [];
+  return rows_(TAB.POCKET, 7).map((r, i) => ({
+    row: i + 2,
+    name: String(r[0]).trim(),
+    account: String(r[1]).trim(),
+    kind: String(r[2]).trim().toLowerCase().indexOf('sav') === 0 ? 'Saving' : 'Spending',
+    categories: String(r[3]).split(',').map(x => x.trim()).filter(Boolean),
+    opening: Math.round(num_(r[4])),
+    startsOn: dateKey_(r[5]),
+    active: !(r[6] === false || String(r[6]).toUpperCase() === 'FALSE')
+  })).filter(p => p.name);
+}
+
+/**
+ * Balance of each pocket: opening + money in - money out (+ signed adjustments), counting only rows
+ * dated on or after the pocket's "Starts on". Also the list of withdrawals to the main account.
+ */
+function computePockets_(defs, txRows, cats) {
+  const type = {}, by = {};
+  cats.forEach(c => (type[c.name] = c.type));
+  defs.forEach(d => (by[d.name] = { in: 0, out: 0, adj: 0 }));
+  const withdrawals = [];
+  txRows.forEach(r => {
+    if (!r[0]) return;
+    const name = String(r[9] || '').trim(), p = by[name], d = defs.find(x => x.name === name);
+    if (!p) return;
+    const date = dateKey_(r[1]);
+    if (d.startsOn && date < d.startsOn) return;
+    const cat = String(r[3]), amount = num_(r[4]);
+    if (cat === POCKET_OUT) {
+      p.out += amount;
+      withdrawals.push({ id: String(r[0]), date: date, pocket: name, amount: amount, note: String(r[5] || '') });
+    } else if (cat === POCKET_ADJ) p.adj += amount;
+    else if (cat === POCKET_IN || type[cat] === 'Saving') p.in += amount;
+  });
+  const list = defs.map(d => {
+    const p = by[d.name], balance = Math.round(d.opening + p.in + p.adj - p.out);
+    return { name: d.name, account: d.account, kind: d.kind, categories: d.categories, opening: d.opening,
+      startsOn: d.startsOn, active: d.active, balance: balance, negative: balance < 0, row: d.row };
+  });
+  withdrawals.sort((a, b) => b.date.localeCompare(a.date));
+  return { list: list, withdrawals: withdrawals };
+}
+
+function pocketsData_(cats, txRows) {
+  const defs = pocketDefs_();
+  if (!defs.length) return null;
+  const c = computePockets_(defs, txRows, cats), sum = k => c.list.filter(p => p.active && p.kind === k).reduce((s, p) => s + p.balance, 0);
+  return {
+    list: c.list.map(p => ({ name: p.name, account: p.account, kind: p.kind, categories: p.categories, opening: p.opening,
+      startsOn: p.startsOn, active: p.active, balance: p.balance, negative: p.negative })),
+    total: { saving: sum('Saving'), spending: sum('Spending') },
+    withdrawals: c.withdrawals
+  };
+}
+
+/** Writes each pocket's current balance into the "Balance now" column of the Pockets tab. */
+function refreshPockets_() {
+  const defs = pocketDefs_();
+  if (!defs.length) return;
+  const s = sheet_(TAB.POCKET);
+  if (s.getMaxColumns() < 8) s.insertColumnsAfter(s.getMaxColumns(), 8 - s.getMaxColumns());
+  if (!s.getRange(1, 8).getValue()) s.getRange(1, 8).setValue('Balance now');
+  const c = computePockets_(defs, rows_(TAB.TX, TX_COLS), getCategories_());
+  c.list.forEach(p => s.getRange(p.row, 8).setValue(p.balance));
+  s.getRange(2, 8, defs[defs.length - 1].row - 1, 1).setNumberFormat('#,##0');
+}
+function refreshPockets() { withLock_(refreshPockets_); }
+
+/** "Match BCA balance": records the difference between the app's balance and the real one. Not spending. */
+function matchPocketBalance(name, actual, month) {
+  return withLock_(() => {
+    const defs = pocketDefs_(), d = defs.find(x => x.name === name);
+    if (!d) throw new Error('Pocket not found.');
+    const cats = getCategories_();
+    if (!cats.some(c => c.name === POCKET_ADJ)) throw new Error('Add the "' + POCKET_ADJ + '" category (type Transfer) first.');
+    const today = Utilities.formatDate(new Date(), tz_(), 'yyyy-MM-dd');
+    if (d.startsOn && today < d.startsOn) throw new Error('Tracking for ' + name + ' starts on ' + d.startsOn + '.');
+    const cur = computePockets_(defs, rows_(TAB.TX, TX_COLS), cats).list.find(p => p.name === name).balance;
+    const diff = Math.round(num_(actual)) - cur;
+    if (diff !== 0) {
+      const s = sheet_(TAB.TX);
+      ensureTxCols_(s);
+      const rowIdx = s.getLastRow() + 1;
+      s.getRange(rowIdx, 1).setNumberFormat('@');
+      s.getRange(rowIdx, 3).setNumberFormat('@');
+      s.getRange(rowIdx, 1, 1, TX_COLS).setValues([[Utilities.getUuid().slice(0, 8), parseDate_(today), today.slice(0, 7),
+        POCKET_ADJ, diff, 'Match BCA balance', new Date(), '', '', name, '']]);
+    }
+    refreshPockets_();
+    return getData(month);
+  });
+}
+
+/* BCA pocket emails ("Tambah Dana Poket Berhasil" / "Pindahkan Poket Berhasil") */
+
+const MAIL_MONTHS = { jan:1, feb:2, mar:3, apr:4, mei:5, may:5, jun:6, jul:7, agu:8, aug:8, sep:9, okt:10, oct:10, nov:11, des:12, dec:12 };
+
+/** Reads the plain-text body of a BCA pocket email. Returns {ref, date, direction, pocket, amount} or null. */
+function parsePocketMail_(text) {
+  const f = {};
+  String(text || '').split('\n').forEach(l => {
+    const m = l.match(/^\|\s*([^|]+?)\s*\|\s*:\s*\|\s*(.*?)\s*\|\s*$/);
+    if (m) f[m[1]] = m[2];
+  });
+  const status = f['Status'] || '';
+  const dir = /Tambah Dana Poket/i.test(status) ? 'in' : /Pindahkan Poket/i.test(status) ? 'out' : '';
+  const pocket = (dir === 'in' ? f['Poket Tujuan'] : f['Poket Sumber'] || '').replace(/&amp;/g, '&').trim();
+  const d = String(f['Tanggal Transaksi'] || '').match(/(\d{1,2})\s+([A-Za-z]{3})[a-z]*\s+(\d{4})/);
+  const mon = d ? MAIL_MONTHS[d[2].toLowerCase()] : 0;
+  const amount = Math.round(parseFloat(String(f['Nominal'] || '').replace(/[^\d.]/g, '')));
+  const ref = String(f['Nomor Referensi'] || '').trim();
+  if (!dir || !pocket || !mon || !(amount > 0) || !ref) return null;
+  return { ref: ref, date: d[3] + '-' + String(mon).padStart(2, '0') + '-' + String(d[1]).padStart(2, '0'),
+    direction: dir, pocket: pocket, amount: amount };
+}
+
+const norm_ = s => String(s || '').replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim().toLowerCase();
+
+/**
+ * Turns parsed pocket moves into Transactions rows. Skips a reference that is already in the sheet
+ * (or earlier in the batch), an unknown pocket, and anything dated before the pocket's start.
+ */
+function pocketMoveRows_(moves, defs, cats, existingRefs) {
+  const seen = {}, rows = [], skipped = [], type = {};
+  existingRefs.forEach(r => (seen[r] = true));
+  cats.forEach(c => (type[c.name] = c.type));
+  (moves || []).forEach(m => {
+    const skip = why => skipped.push({ ref: m && m.ref, reason: why });
+    if (!m || !m.ref || !/^\d{4}-\d{2}-\d{2}$/.test(String(m.date)) || !(num_(m.amount) > 0)) return skip('incomplete');
+    if (seen[m.ref]) return skip('duplicate');
+    const d = defs.find(x => norm_(x.name) === norm_(m.pocket));
+    if (!d) return skip('unknown pocket');
+    if (d.startsOn && m.date < d.startsOn) return skip('before start date');
+    let cat;
+    if (m.direction === 'out') cat = POCKET_OUT;
+    else if (m.direction === 'in') {
+      cat = d.kind === 'Saving' ? d.categories.find(c => type[c] === 'Saving') : POCKET_IN;
+      if (!cat) return skip('no Saving category linked to ' + d.name);
+    } else return skip('unknown direction');
+    if (!cats.some(c => c.name === cat)) return skip('missing category ' + cat);
+    seen[m.ref] = true;
+    rows.push([Utilities.getUuid().slice(0, 8), parseDate_(m.date), m.date.slice(0, 7), cat, Math.round(num_(m.amount)),
+      String(m.note || 'BCA pocket').slice(0, 200), new Date(), '', '', d.name, String(m.ref)]);
+  });
+  return { rows: rows, skipped: skipped };
+}
+
+/** Adds pocket moves (from parsePocketMail_) to Transactions, skipping references already there. */
+function importPocketMoves(moves) {
+  return withLock_(() => {
+    const s = sheet_(TAB.TX);
+    ensureTxCols_(s);
+    const existing = rows_(TAB.TX, TX_COLS).map(r => String(r[10] || '').trim()).filter(Boolean);
+    const out = pocketMoveRows_(moves, pocketDefs_(), getCategories_(), existing);
+    if (out.rows.length) {
+      const first = s.getLastRow() + 1;
+      s.getRange(first, 1, out.rows.length, 1).setNumberFormat('@');
+      s.getRange(first, 3, out.rows.length, 1).setNumberFormat('@');
+      s.getRange(first, 11, out.rows.length, 1).setNumberFormat('@');
+      s.getRange(first, 1, out.rows.length, TX_COLS).setValues(out.rows);
+    }
+    refreshPockets_();
+    return { added: out.rows.length, skipped: out.skipped };
+  });
+}
+
 /* ------------------------------ Helpers ------------------------------ */
 
 function getCategories_() {
@@ -427,8 +616,18 @@ function validateTx_(t) {
   // Only income can add to a month's spending limit.
   const lm = String(t.limitMonth || '').trim();
   const limitMonth = cat.type === 'Income' && (lm === LIMIT_NONE || /^\d{4}-\d{2}$/.test(lm)) ? lm : '';
+  // A pocket goes on savings deposits (optional) and on pocket top-ups and withdrawals (required).
+  const needsPocket = category === POCKET_IN || category === POCKET_OUT;
+  let pocket = '';
+  if (needsPocket || cat.type === 'Saving') {
+    const pk = String(t.pocket || '').trim();
+    if (pk) {
+      if (!pocketDefs_().some(p => p.name === pk)) throw new Error('Unknown pocket "' + pk + '".');
+      pocket = pk;
+    } else if (needsPocket) throw new Error('Pick a pocket.');
+  }
   return { id: t.id ? String(t.id) : '', amount: amount, date: date, category: category,
-    note: String(t.note || '').slice(0, 200), account: account, limitMonth: limitMonth };
+    note: String(t.note || '').slice(0, 200), account: account, limitMonth: limitMonth, pocket: pocket };
 }
 
 function findRowById_(s, id) {
@@ -450,10 +649,10 @@ function rows_(tab, cols) {
   return out;
 }
 
-/** Adds the Account and Limit month columns to Transactions if the tab doesn't have them yet. */
+/** Adds the Account, Limit month, Pocket and Ref columns to Transactions if the tab doesn't have them yet. */
 function ensureTxCols_(s) {
   if (s.getMaxColumns() < TX_COLS) s.insertColumnsAfter(s.getMaxColumns(), TX_COLS - s.getMaxColumns());
-  [[8, 'Account'], [9, 'Limit month']].forEach(h => {
+  [[8, 'Account'], [9, 'Limit month'], [10, 'Pocket'], [11, 'Ref']].forEach(h => {
     if (!s.getRange(1, h[0]).getValue()) s.getRange(1, h[0]).setValue(h[1]);
   });
 }
