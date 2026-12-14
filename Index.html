@@ -1432,6 +1432,7 @@ $('fDelete').onclick = async () => {
 };
 
 S.rwin = pref('rwin') || '8w';
+try { window.top.postMessage({ myBudget:'ready' }, '*'); } catch (_) {}   // tells the home-screen launcher the app has loaded
 $('splashHero').innerHTML = heroSvg(96, 'spin'); $('loading').innerHTML = heroSvg(22, 'spin') + 'WORKING';
 const hideSplash = () => { const sp = $('splash'); sp.classList.add('out'); setTimeout(() => sp.remove(), 450); };
 api('getData', null).then(d => { S.data = d; S.month = d.month; render(); hideSplash(); }, hideSplash);

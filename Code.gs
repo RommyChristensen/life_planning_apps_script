@@ -41,6 +41,7 @@ const LIMIT_NONE = 'none';
 function doGet() {
   return HtmlService.createHtmlOutputFromFile('Index')
     .setTitle('My Budget')
+    .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL)   // lets the home-screen launcher show the app full screen
     .addMetaTag('viewport', 'width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover')
     .addMetaTag('apple-mobile-web-app-capable', 'yes')
     .addMetaTag('mobile-web-app-capable', 'yes');

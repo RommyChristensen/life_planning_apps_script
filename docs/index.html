@@ -4,74 +4,104 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>My Budget</title>
-<meta name="theme-color" content="#1f7a4d">
+<meta name="theme-color" content="#14110F">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="My Budget">
-<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png">
 <link rel="manifest" href="manifest.webmanifest">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bangers&family=Comic+Neue:wght@400;700&display=swap" rel="stylesheet">
 <script>
-  /* ====== Paste your Apps Script web app URL (ends in /exec) here ====== */
+  /* ====== Your Apps Script web app URL (ends in /exec) ====== */
   const APP_URL = 'https://script.google.com/macros/s/AKfycbyOGiaH2ZSBIh7v6_qEO-NndIYSqzqZCjc_A3vmfZbagOgwFJxt3eQroWl897gWHBqE3g/exec';
-  /* ===================================================================== */
+  /* ========================================================== */
 
   const configured = /^https:\/\/script\.google\.com\/.+\/exec$/.test(APP_URL);
+  const q = new URLSearchParams(location.search);
   const fromHomeScreen =
     window.navigator.standalone === true ||                         // iPhone home-screen icon
     window.matchMedia('(display-mode: standalone)').matches ||       // Android installed icon
-    new URLSearchParams(location.search).has('launch');              // manifest start_url
-  if (configured && fromHomeScreen) location.replace(APP_URL);
+    q.has('launch');                                                 // manifest start_url
+  /* The app is shown inside this page, full screen, so the phone shows no browser bar.
+   * If it can't be shown here (for example Google sign-in is blocked inside a frame), after a few
+   * seconds we fall back to opening it directly, and remember that for a day. */
+  const FRAME_FLAG = 'mb_noframe', WAIT = Math.min(20000, Number(q.get('wait')) || 9000);
+  const store = {
+    get: k => { try { return localStorage.getItem(k); } catch (_) { return null; } },
+    set: (k, v) => { try { localStorage.setItem(k, v); } catch (_) {} },
+    del: k => { try { localStorage.removeItem(k); } catch (_) {} }
+  };
+  const skipFrame = Number(store.get(FRAME_FLAG)) > Date.now();
+  if (configured && fromHomeScreen && skipFrame) location.replace(APP_URL);
+  if (!fromHomeScreen) store.del(FRAME_FLAG);   // opening this page in a normal browser tab resets the fallback
+  const appMode = configured && fromHomeScreen && !skipFrame;
 </script>
 <style>
-  :root{--bg:#f4f5f2;--card:#fff;--ink:#1b1f1d;--muted:#6b736f;--line:#e3e6e1;--accent:#1f7a4d;--warn-bg:#fbf1dc;--warn:#8a5a12;--on-accent:#fff}
-  @media (prefers-color-scheme: dark){:root{--bg:#0f1311;--card:#181d1a;--ink:#e8ece9;--muted:#97a19b;--line:#2a312d;--accent:#4cc38a;--warn-bg:#3a2f17;--warn:#e3b04b;--on-accent:#0f1311}}
+  :root{--bg:#FFF3C4;--ink:#14110F;--muted:#4B4237;--yellow:#FFD23F;--red:#D62839;--blue:#2563EB;
+    --head:Bangers,Impact,"Arial Narrow",sans-serif;--body:"Comic Neue","Comic Sans MS","Trebuchet MS",system-ui,sans-serif}
   *{box-sizing:border-box}
-  body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
-    min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px 16px}
+  html,body{margin:0;height:100%}
+  body{background-color:var(--bg);background-image:radial-gradient(rgba(20,17,15,.14) 1.3px,transparent 1.6px);background-size:11px 11px;
+    color:var(--ink);font:16px/1.45 var(--body);font-weight:700;display:flex;align-items:center;justify-content:center;padding:24px 16px}
+  body.app{background:var(--ink);padding:0;display:block}
+  [hidden]{display:none!important}
   main{width:100%;max-width:420px;text-align:center}
-  img.logo{width:96px;height:96px;border-radius:22px;box-shadow:0 6px 20px rgba(0,0,0,.15)}
-  h1{font-size:24px;margin:16px 0 4px}
-  p.sub{color:var(--muted);margin:0 0 24px}
-  a.open{display:block;background:var(--accent);color:var(--on-accent);text-decoration:none;font-weight:650;padding:15px;border-radius:14px}
-  .card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px 18px;margin-top:16px;text-align:left}
-  .card h2{font-size:14px;margin:0 0 8px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted)}
+  img.logo{width:112px;height:112px;border-radius:26px;border:4px solid var(--ink);box-shadow:5px 5px 0 var(--ink)}
+  h1{font:400 44px/1 var(--head);letter-spacing:1.5px;margin:20px 0 6px;display:inline-block;background:var(--yellow);border:3px solid var(--ink);box-shadow:5px 5px 0 var(--ink);padding:2px 16px 0;transform:rotate(-2deg)}
+  p.sub{color:var(--muted);margin:14px 0 24px}
+  a.open{display:block;background:var(--red);color:#fff;text-decoration:none;font:400 30px/1.1 var(--head);letter-spacing:1.2px;padding:12px;border:3px solid var(--ink);border-radius:14px;box-shadow:5px 5px 0 var(--ink)}
+  a.open:active{transform:translate(4px,4px);box-shadow:none}
+  .card{background:#fff;border:3px solid var(--ink);border-radius:14px;box-shadow:3px 3px 0 var(--ink);padding:14px 18px;margin-top:18px;text-align:left}
+  .card h2{font:400 21px/1.1 var(--head);letter-spacing:.7px;margin:0 0 8px;text-transform:uppercase}
   .card ol{margin:0;padding-left:20px}
   .card li{margin:4px 0}
-  .warn{background:var(--warn-bg);color:var(--warn);border-radius:12px;padding:12px 14px;text-align:left;font-size:14px}
+  .warn{background:#FFE8B0;border:3px solid var(--ink);border-radius:12px;padding:12px 14px;text-align:left;font-size:14px}
   code{font-size:13px;word-break:break-all}
-  .redirecting{color:var(--muted)}
+  #frameWrap{position:fixed;left:0;top:0;width:100%;height:100%;height:calc(100% - env(safe-area-inset-bottom,0px));background:var(--bg)}
+  #frameWrap iframe{width:100%;height:100%;border:0;display:block}
+  #splash{position:fixed;inset:0;z-index:5;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;background-color:var(--bg);
+    background-image:radial-gradient(rgba(20,17,15,.14) 1.3px,transparent 1.6px);background-size:11px 11px;transition:opacity .3s}
+  #splash.out{opacity:0;pointer-events:none}
+  #splash b{font:400 44px/1 var(--head);letter-spacing:1.5px;background:var(--yellow);border:3px solid var(--ink);box-shadow:5px 5px 0 var(--ink);padding:2px 16px 0;transform:rotate(-2deg)}
+  #splash p{margin:0;font:400 24px/1 var(--head);letter-spacing:1px}
+  #splash img{width:96px;height:96px;border-radius:22px;border:4px solid var(--ink);box-shadow:4px 4px 0 var(--ink);animation:hop .9s ease-in-out infinite}
+  #splash a{color:var(--ink);font-size:15px}
+  @keyframes hop{0%,100%{transform:translateY(0)}50%{transform:translateY(-12px)}}
+  @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 </style>
 </head>
 <body>
-<main>
+<main id="page" hidden>
   <img class="logo" src="icon-192.png" alt="">
-  <h1>My Budget</h1>
-  <p class="sub" id="sub">Plan your month, log spending, stay on budget.</p>
+  <div><h1>MY BUDGET</h1></div>
+  <p class="sub">Plan your month, log spending, stay on budget.</p>
 
   <div id="notConfigured" class="warn" hidden>
-    This launcher isn't set up yet. Edit <code>docs/index.html</code> in the repo and replace
-    <code>PASTE_YOUR_EXEC_URL_HERE</code> with your Apps Script web app URL (it ends in <code>/exec</code>).
+    This launcher isn't set up yet. Edit <code>docs/index.html</code> in the repo and put your Apps Script
+    web app URL (it ends in <code>/exec</code>) in <code>APP_URL</code>.
   </div>
 
   <div id="ready" hidden>
-    <a class="open" id="openBtn" href="#">Open My Budget</a>
+    <a class="open" id="openBtn" href="#">OPEN MY BUDGET</a>
 
     <div class="card" id="ios" hidden>
       <h2>Add to your iPhone</h2>
       <ol>
         <li>Tap the <b>Share</b> button in Safari.</li>
         <li>Choose <b>Add to Home Screen</b>, then <b>Add</b>.</li>
-        <li>Open it from the new icon. The first time, you may need to sign in to Google once.</li>
+        <li>Open it from the new icon. It opens full screen. The first time, you may need to sign in to Google once.</li>
       </ol>
     </div>
     <div class="card" id="android" hidden>
       <h2>Add to your Android phone</h2>
       <ol>
-        <li>Tap <b>⋮</b> in Chrome.</li>
+        <li>Tap <b>&#8942;</b> in Chrome.</li>
         <li>Choose <b>Add to Home screen</b> (or <b>Install app</b>), then <b>Install</b>.</li>
-        <li>Open it from the new icon.</li>
+        <li>Open it from the new icon. It opens full screen.</li>
       </ol>
     </div>
     <div class="card" id="desktop" hidden>
@@ -83,16 +113,39 @@
     </div>
   </div>
 </main>
+
+<div id="frameWrap" hidden></div>
+<div id="splash" hidden>
+  <img src="icon-192.png" alt="">
+  <b>MY BUDGET</b>
+  <p>OPENING...</p>
+  <a id="slow" href="#" hidden>Taking long? Open it directly</a>
+</div>
+
 <script>
-  const show = id => document.getElementById(id).hidden = false;
+  const $ = id => document.getElementById(id), show = id => { $(id).hidden = false; };
   if (!configured) {
-    show('notConfigured');
-  } else if (fromHomeScreen) {
-    document.getElementById('sub').textContent = 'Opening…';
-    document.getElementById('sub').className = 'sub redirecting';
+    show('page'); show('notConfigured');
+  } else if (appMode) {
+    document.body.classList.add('app');
+    show('splash'); show('frameWrap');
+    let ready = false;
+    const frame = document.createElement('iframe');
+    frame.title = 'My Budget'; frame.src = APP_URL;
+    $('frameWrap').appendChild(frame);
+    // The app tells this page it has loaded. It speaks from a *.googleusercontent.com frame inside the Apps Script page.
+    window.addEventListener('message', e => {
+      let host = ''; try { host = new URL(e.origin).hostname; } catch (_) {}
+      if (!/(^|\.)(googleusercontent\.com|google\.com)$/.test(host) || !e.data || e.data.myBudget !== 'ready') return;
+      ready = true; $('splash').classList.add('out'); setTimeout(() => $('splash').hidden = true, 350);
+    });
+    const direct = remember => { if (remember) store.set(FRAME_FLAG, String(Date.now() + 864e5)); location.replace(APP_URL); };
+    $('slow').onclick = ev => { ev.preventDefault(); direct(false); };
+    setTimeout(() => { if (!ready) $('slow').hidden = false; }, 4000);
+    setTimeout(() => { if (!ready) direct(true); }, WAIT);
   } else {
-    document.getElementById('openBtn').href = APP_URL;
-    show('ready');
+    show('page'); show('ready');
+    $('openBtn').href = APP_URL;
     const ua = navigator.userAgent;
     show(/iPhone|iPad|iPod/.test(ua) ? 'ios' : /Android/.test(ua) ? 'android' : 'desktop');
   }

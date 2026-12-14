@@ -23,7 +23,7 @@ Apps Script pages can't set a home-screen icon, so the `docs/` folder holds a sm
    - **iPhone (Safari):** Share → *Add to Home Screen*
    - **Android (Chrome):** ⋮ → *Add to Home screen* / *Install app*
 
-Opened from that icon, the launcher goes straight to the app. Opened in a normal browser tab, it shows the setup steps and an **Open My Budget** button. The `/exec` URL in the launcher is public, but only your Google account can open the app (it's deployed as "Only myself").
+Opened from that icon, the launcher shows the app inside itself, full screen, with no browser bar. For that, `doGet` allows framing (`ALLOWALL`) and the app tells the launcher when it has loaded. If the app can't load inside the launcher within about 9 seconds (for example Google sign-in is blocked in a frame on some iPhones), the launcher falls back to opening it directly, which shows the browser bar, and remembers that for a day. Opening the launcher page in a normal browser tab resets that. The icon is the coin hero on a red comic background; to get a new icon, remove the old home-screen shortcut and add it again. (Older behaviour: the launcher went straight to the app.) Opened in a normal browser tab, it shows the setup steps and an **Open My Budget** button. The `/exec` URL in the launcher is public, but only your Google account can open the app (it's deployed as "Only myself").
 
 ## Updating the code later
 After you change the code: **Deploy → Manage deployments → ✏️ Edit → Version: New version → Deploy**. The URL stays the same.
